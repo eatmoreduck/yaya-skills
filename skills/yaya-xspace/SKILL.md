@@ -58,8 +58,8 @@ bash {baseDir}/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM" --speakers 1
 | `--all-styles` | 配合 `--card-only`：五种风格一次全出。**改稿/改错名后必用这个**——五张图同源于一份 distilled.md（图不存字，每次现渲），一键全重出杜绝图间新旧不一 |
 | `--rename "旧名=新名"` | 错名勘误一条龙：文本三件套（distilled.md / dialog.txt / dialog.srt）+ speaker_names.json 一次改齐，然后五风格全重出图；配 `--no-card` 只改文本。多个替换用英文逗号分隔。改名字必须稿图一起动，只改一半最坑人 |
 | `--use-captions` | **仅视频。** 有官方字幕就用字幕蒸馏，跳过 yaya-asr（没有说话人分离）。没有字幕则退回本地转写，并在日志里说明。默认不用——平台有字幕也走 ASR |
-| `--cookies-from-browser NAME` | **仅视频下载。** 把浏览器 cookie 交给 yt-dlp（chrome / firefox / safari）。YouTube 登录墙、年龄限制用。不作用于 Space |
-| `--cookies FILE` | **仅视频下载。** Netscape cookie 文件。不作用于 Space |
+| `--cookies-from-browser NAME` | **仅视频下载，退路。** 下载默认免登录（默认客户端 → android_vr）。两枪都撞登录墙/年龄限制才把浏览器 cookie（chrome / firefox / safari）交给 yt-dlp。不作用于 Space |
+| `--cookies FILE` | **仅视频下载，退路。** Netscape cookie 文件，同上。不作用于 Space |
 | `--llm-model M` | 蒸馏模型，默认 `glm-5.3-flash` |
 | `--transcript-only` | 只转写，不蒸馏 |
 | `--no-crosscheck` | 跳过双参数交叉校验（省一半时间） |
@@ -125,9 +125,9 @@ bash {baseDir}/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
 音频进 `out/<_h0ZHgeujpM>/audio.m4a`，笔记是同一份 `distilled.md` 结构。下载交给 yaya-vdl，转写默认仍是 yaya-asr。
 
 1. **默认走本地 ASR，不看平台有没有字幕。** `--use-captions` 才改用官方字幕，笔记头部会写明语种和「人工 / 自动生成 / 自动翻译」，并写明没走 yaya-asr、没有说话人分离。没有字幕就退回 yaya-asr，日志里直说，不会静默换成别的。已有 ASR 转写时，`--use-captions` 不会覆盖那份 `audio.labeled.json`。
-2. **YouTube 登录墙 / 机器人校验**：加 `--cookies-from-browser chrome`（或 firefox / safari）或 `--cookies 文件`。下不了就是下不了，不会换播放器客户端绕过去。数据中心 IP 上这道墙很常见。
+2. **YouTube 登录墙 / 机器人校验**：下载默认免登录（默认客户端 → android_vr 两枪）。都撞墙再加 `--cookies-from-browser chrome`（或 firefox / safari）或 `--cookies 文件`。下不了就是下不了，数据中心 IP 上这道墙很常见。
 3. **YouTube 签名要 JS 运行时**（deno 或 node，在 PATH 里）。详见 yaya-vdl。
-4. **转写引擎仍是 Apple Silicon / MLX**（yaya-asr）。没有 MLX 的机器，默认路径会在转写下失败，音频已经归档；这时才考虑 `--use-captions`，而且只在平台真有字幕时能出笔记。
+4. **转写引擎自动按平台选**（yaya-asr）：Apple Silicon 走 MLX/GPU（快），Linux 走 faster-whisper/CPU int8（慢，实测见 yaya-asr SKILL.md；Windows 同代码路径，未实测）。转写路径不再因没有 MLX 而失败；`--use-captions` 仍是显式的字幕捷径，不变默认。
 5. **不录正在进行的直播**，不拉整张播放列表。一条链接一个视频。
 6. **人数**：视频不传 `--speakers` 时用 `-1`（自动聚类）。单口请传 `--speakers 1`，对谈传 `2`。这和 Space 的默认 12 不是同一个数。
 

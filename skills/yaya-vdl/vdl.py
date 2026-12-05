@@ -36,6 +36,19 @@ OUT_ROOT = SKILL_DIR / "out"
 # --with yt-dlp-ejs 让组件留在 uv 缓存里，不在每次下载时再去拉远程脚本。
 _YTDLP = ["uvx", "--from", "yt-dlp", "--with", "yt-dlp-ejs", "yt-dlp"]
 
+# 公开视频默认不需要登录：先走默认客户端（不传 cookies）。
+# 实测（2026-12，本机公开 IP）：默认客户端不登录就能拿到完整格式表（含纯音频流）。
+# 数据中心/被墙 IP 上默认客户端会撞「sign in」，第二枪换 android_vr（裸 android 常被
+# 降级成只返回 storyboard；android_vr 是仍给媒体流的等效免登录方案）。
+# cookies 只是前两枪都撞墙时的退路，走默认客户端。
+_NOLOGIN_CLIENT = ["--extractor-args", "youtube:player_client=android_vr"]
+
+# 只下音频流，优先够听的音质：纯音频流（m4a/opus 等）优先；
+# 免登录客户端只给低清合一流时（如 360p itag 18）退到它——抽完音频只留 audio.m4a，不归档视频。
+# --audio-quality 160K 只在重编码时生效（opus→m4a）：不上 yt-dlp 默认的 ~350k VBR，
+# 人声 160k AAC 够听，磁盘和转写时间都不浪费。
+_AUDIO_FMT = ["-f", "ba/b", "--audio-quality", "160K"]
+
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".flv", ".webm"}
 AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".opus", ".wma"}
 
@@ -184,7 +197,7 @@ def pick_caption(subs: dict, auto: dict, original: str = "") -> tuple[str, str] 
 
 
 def failure_hint(text: str) -> str:
-    """把 yt-dlp 的报错翻成一句能执行的限制说明。不提供绕过登录墙的客户端。"""
+    """把 yt-dlp 的报错翻成一句能执行的限制说明。免登录客户端已经试过，cookies 是退路。"""
     blob = text.lower()
     hints: list[str] = []
     if any(s in blob for s in (
@@ -192,10 +205,16 @@ def failure_hint(text: str) -> str:
         "use --cookies", "login required", "sign in",
     )):
         hints.append(
-            "平台要求登录，或把这次访问判成机器人。自己浏览器里能打开的话，"
-            "重跑时加 --cookies-from-browser chrome（或 firefox / safari），"
-            "也可以 --cookies /path/to/cookies.txt。数据中心 IP 上这道墙很常见。"
-            "本技能不会换播放器客户端、也不会改用字幕来绕过它。")
+            "免登录的两条路（默认客户端、android_vr 播放器客户端）都试过还是被拦："
+            "平台对这个视频/IP 明确要求登录，或把访问判成了机器人。"
+            "自己浏览器里能打开的话，重跑时加 "
+            "--cookies-from-browser chrome（或 firefox / safari），"
+            "也可以 --cookies /path/to/cookies.txt——cookies 只在这时才用得上。"
+            "数据中心 IP 上这道墙很常见。")
+    if "requested format is not available" in blob:
+        hints.append(
+            "平台这次没给可用的音频格式（免登录客户端被降级成只返回 storyboard 封面图）。"
+            "换一组参数或稍后重试；仍不行就按登录墙的方案给 cookies。")
     if any(s in blob for s in (
         "javascript runtime", "no supported javascript", "signature solving",
         "n challenge", "found 0 javascript", "yt-dlp-ejs",
@@ -244,6 +263,20 @@ def _auth(browser: str, cookies: str) -> list[str]:
     if cookies:
         a += ["--cookies", str(Path(cookies).expanduser())]
     return a
+
+
+def _attempts(auth: list[str]) -> list[tuple[str, list[str]]]:
+    """探测/下载的尝试顺序：默认客户端免登录 → android_vr 免登录 →（给了才用）cookies。
+    前两枪刻意都不带 cookies：公开视频不该被本机 cookie 状态绑架，
+    也让「这条视频确实要登录」的判断保持干净；cookies 只是仍撞墙时的退路。
+    """
+    tries = [
+        ("默认客户端（免登录）", []),
+        ("免登录客户端（android_vr）", list(_NOLOGIN_CLIENT)),
+    ]
+    if auth:
+        tries.append(("默认客户端 + cookies", list(auth)))
+    return tries
 
 
 def _run(cmd: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
@@ -298,21 +331,40 @@ def _check_tools() -> None:
             "抽音频需要 ffmpeg 和 ffprobe。")
 
 
-def _probe(url: str, auth: list[str]) -> dict:
-    p = _run(_cmd(["--no-warnings", "-J", "--skip-download", *auth, url]), timeout=180)
-    out = (p.stdout or "").strip()
-    if out == "null":
-        out = ""
-    if p.returncode != 0 or not out:
-        tail = ((p.stderr or "") + ("\n" + out if out else ""))[-2000:]
-        sys.stderr.write(tail.rstrip() + "\n")
-        sys.exit("❌ 读不到视频信息。" + failure_hint(tail))
-    try:
-        return _parse_info(p.stdout)
-    except (json.JSONDecodeError, ValueError) as e:
-        tail = ((p.stderr or "") + "\n" + (p.stdout or ""))[-2000:]
-        sys.stderr.write(tail + "\n")
-        sys.exit(f"❌ 视频信息解析失败（{e}）。" + failure_hint(tail))
+def _usable_formats(info: dict) -> bool:
+    """info 里有没有真能下的媒体流。免登录客户端被降级时只给 storyboard
+    （探测不报错、格式列表却为空），这不算成功，得换下一组参数。"""
+    for f in info.get("formats") or []:
+        if f.get("format_note") == "storyboard":
+            continue
+        if f.get("acodec") not in (None, "none"):
+            return True
+    return False
+
+
+def _probe(url: str, auth: list[str]) -> tuple[dict, list[str]]:
+    """按 _attempts 顺序探测视频信息。返回 (info, 生效的 yt-dlp 附加参数)——
+    后续下载/字幕复用同一组参数，避免同一条视频换客户端反复撞墙。
+    只返回 storyboard 的「假成功」不算成功。"""
+    tails: list[str] = []
+    for label, extra in _attempts(auth):
+        p = _run(_cmd(["--no-warnings", "-J", "--skip-download", *extra, url]), timeout=180)
+        out = (p.stdout or "").strip()
+        if out == "null":
+            out = ""
+        if p.returncode == 0 and out:
+            try:
+                info = _parse_info(p.stdout)
+            except (json.JSONDecodeError, ValueError) as e:
+                sys.exit(f"❌ 视频信息解析失败（{e}）。" + failure_hint(out[-2000:]))
+            if _usable_formats(info):
+                return info, extra
+            tails.append(f"[{label}] 探测成功但没有可用的媒体流（可能被降级成 storyboard）")
+            continue
+        tails.append(f"[{label}] " + ((p.stderr or "") + ("\n" + out if out else "")).strip()[-1000:])
+    tail = "\n".join(tails)[-2000:]
+    sys.stderr.write(tail + "\n")
+    sys.exit("❌ 读不到视频信息。" + failure_hint(tail))
 
 
 def _meta_from(info: dict, url: str) -> dict:
@@ -343,23 +395,39 @@ def _audio_files(outdir: Path) -> list[Path]:
         and not e.name.startswith("audio.dl."))
 
 
-def _download_audio(url: str, outdir: Path, auth: list[str]) -> Path:
+def _download_audio(url: str, outdir: Path, auth: list[str],
+                    prefer: list[str] | None = None) -> Path:
     got = _audio_files(outdir)
     if got:
         log(f"音频已存在，跳过下载 ({_size(got[0].stat().st_size)})")
         return got[0]
 
-    log("下载音频中（yt-dlp）…")
-    p = _run(_cmd([
-        "--no-warnings", "--newline", "-x", "--audio-format", "m4a",
-        "-o", str(outdir / "audio.dl.%(ext)s"), *auth, url,
-    ]))
-    done = [e for e in outdir.glob("audio.dl.*")
-            if e.is_file() and e.suffix.lower() in (VIDEO_EXT | AUDIO_EXT)]
-    m4a = [e for e in done if e.suffix.lower() == ".m4a"]
-    if not m4a:
+    log("下载音频中（yt-dlp，只取音频流）…")
+    base = ["--no-warnings", "--newline", "-x", "--audio-format", "m4a",
+            *_AUDIO_FMT, "-o", str(outdir / "audio.dl.%(ext)s")]
+    attempts: list[tuple[str, list[str]]] = []
+    if prefer:
+        attempts.append(("探测时已验证的客户端", list(prefer)))
+    for label, extra in _attempts(auth):
+        if extra not in [e for _l, e in attempts]:
+            attempts.append((label, extra))
+
+    p = None
+    for i, (label, extra) in enumerate(attempts):
+        if i:
+            log(f"换 {label} 重试…")
+        p = _run(_cmd([*base, *extra, url]))
+        done = [e for e in outdir.glob("audio.dl.*")
+                if e.is_file() and e.suffix.lower() in (VIDEO_EXT | AUDIO_EXT)]
+        m4a = [e for e in done if e.suffix.lower() == ".m4a"]
+        if m4a:
+            break
+        # 失败不留半截文件：下到一半的 audio.dl.* 全部清掉再换下一枪
+        for residue in done:
+            residue.unlink(missing_ok=True)
         for residue in outdir.glob("audio.dl.*"):
             residue.unlink(missing_ok=True)
+    else:
         tail = ((p.stdout or "") + "\n" + (p.stderr or ""))[-2000:]
         sys.stderr.write(tail + "\n")
         sys.exit("❌ 音频下载失败。" + failure_hint(tail))
@@ -371,7 +439,7 @@ def _download_audio(url: str, outdir: Path, auth: list[str]) -> Path:
     return audio
 
 
-def _download_captions(url: str, outdir: Path, auth: list[str], info: dict) -> Path | None:
+def _download_captions(url: str, outdir: Path, extra: list[str], info: dict) -> Path | None:
     """有官方字幕就落成 captions.vtt。没有就返回 None，不当成失败。"""
     dest = outdir / "captions.vtt"
     if dest.exists() and dest.stat().st_size > 0:
@@ -391,7 +459,7 @@ def _download_captions(url: str, outdir: Path, auth: list[str], info: dict) -> P
     p = _run(_cmd([
         "--no-warnings", "--skip-download", flag,
         "--sub-langs", lang, "--sub-format", "vtt/best", "--convert-subs", "vtt",
-        "-o", str(outdir / "captions.dl"), *auth, url,
+        "-o", str(outdir / "captions.dl"), *extra, url,
     ]))
     files = sorted(e for e in outdir.glob("captions.dl*.vtt") if e.is_file() and e.stat().st_size > 0)
     if not files:
@@ -425,10 +493,10 @@ def main() -> int:
                     help="同时保存官方字幕为 captions.vtt（没有就跳过，仍只保证音频）。"
                          "这不是转写，默认关闭。")
     ap.add_argument("--cookies-from-browser", default="",
-                    help="从浏览器读 cookie 交给 yt-dlp，例如 chrome、firefox、safari。"
-                         "用于登录墙和年龄限制。")
+                    help="退路：默认先走免登录客户端；仍撞登录墙/年龄限制时，"
+                         "再从这里读 cookie（chrome、firefox、safari…）交给 yt-dlp")
     ap.add_argument("--cookies", default="",
-                    help="Netscape 格式的 cookie 文件")
+                    help="退路：Netscape 格式的 cookie 文件，默认先免登录，撞墙后才用")
     ap.add_argument("--print-key", action="store_true",
                     help="只打印归档目录名，不下载、不联网")
     args = ap.parse_args()
@@ -466,8 +534,9 @@ def main() -> int:
     auth = _auth(args.cookies_from_browser, args.cookies)
 
     info: dict | None = None
+    verified: list[str] = []      # 探测成功的 yt-dlp 附加参数（客户端 + cookies）
     if need_audio or need_meta or need_caps:
-        info = _probe(url, auth)
+        info, verified = _probe(url, auth)
         if need_audio and _is_live(info):
             sys.exit("❌ 这是正在进行（或尚未开始）的直播。yaya-vdl 只归档已经落地的点播，等回放出来再下。")
         _merge_meta(outdir / "meta.json", _meta_from(info, url))
@@ -477,12 +546,12 @@ def main() -> int:
             log(f"标题: {info.get('title')} | 时长: {dur_txt} | "
                 f"{info.get('extractor_key') or ''}")
 
-    audio = _download_audio(url, outdir, auth)
+    audio = _download_audio(url, outdir, auth, prefer=verified)
     if args.captions:
         if info is None and need_caps:
-            info = _probe(url, auth)
+            info, verified = _probe(url, auth)
         if info is not None and need_caps:
-            _download_captions(url, outdir, auth, info)
+            _download_captions(url, outdir, verified, info)
         elif cap_path.exists():
             log("字幕已存在，跳过下载")
     log(f"音频就位: {audio}")

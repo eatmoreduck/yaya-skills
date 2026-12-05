@@ -18,14 +18,16 @@ Thanks for wanting to contribute to yaya-skills. All the rules of this repo live
 - **Data lives with the skill**: outputs, audio, and caches go into the skill's own `out/`. There is no relocation switch. `out/` is gitignored wholesale — audio and notes from private Spaces must **never** enter this public repo. `demo/` contains hand-picked public samples; never mix it with `out/`.
 - **"Distill" is not "summarize"**: the contract is yield — cut small talk and filler, but verbatim quotes, key terms, each speaker's positions, and enumerated lists must all survive. Putting "summarize" in the prompt makes the LLM optimize for brevity, which is wrong.
 - **No speaker letter labels in user-facing text**: `dialog.txt` / `dialog.srt` / `distilled.md` use real names; `labeled.json` / `turns.json` keep letters (machine interface).
+- **Update docs in the same change as the module**: if you change user-facing behavior, CLI, platform support, defaults, dependencies, or limits, update the user docs in the same change (both README languages; technical details go into TECHNICAL.md) — full scope in AGENTS.md under the hard rule "更新模块必须同步更新文档".
 
 ## Commits & verification
 
-There is no test suite. Verification is this command set (see AGENTS.md):
+Verification is this command set (unit tests + compile + end-to-end, see AGENTS.md):
 
 ```bash
 skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xspace/captions.py skills/yaya-xdl/xdl.py skills/yaya-vdl/vdl.py skills/yaya-diarize/diarize.py
 bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-vdl/run.sh && bash -n skills/yaya-diarize/run.sh
+skills/yaya-asr/.venv/bin/python -m unittest discover -s tests -v
 # End-to-end: run a Space that already has cached data; on a cache hit it costs a single LLM call
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<id>"
 ```

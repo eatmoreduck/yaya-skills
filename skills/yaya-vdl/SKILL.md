@@ -60,21 +60,21 @@ skills/yaya-vdl/out/<id>/
 |---|---|
 | `-o DIR` | 输出目录。不传则 `out/<目录名>/` |
 | `--captions` | 额外保存官方字幕为 `captions.vtt`。没有字幕就跳过，**音频照常留下**。这不是转写 |
-| `--cookies-from-browser NAME` | 从 chrome / firefox / safari 等读 cookie，交给 yt-dlp |
-| `--cookies FILE` | Netscape 格式的 cookie 文件 |
+| `--cookies-from-browser NAME` | **退路**。从 chrome / firefox / safari 等读 cookie 交给 yt-dlp——只有默认免登录客户端仍撞墙时才用得上 |
+| `--cookies FILE` | **退路**。Netscape 格式的 cookie 文件，同上 |
 | `--print-key` | 只打印目录名 |
 
 字幕挑选顺序：人工字幕优先于自动字幕（哪怕人工不是中文）；自动字幕里优先原语言，其次中文，再次英文。自动翻译会在 `meta.json` 的 `caption_kind` 里标成 `auto-translated`。
 
 ## 必读边界
 
-1. **YouTube 的登录墙 / 机器人校验是常态，不是例外。** 数据中心 IP 上经常直接要求登录；家里浏览器能打开的视频，加上 `--cookies-from-browser chrome`（或 firefox / safari）或 `--cookies 文件` 通常才能下。失败时原样带上 yt-dlp 的报错。**不会偷偷换播放器客户端，也不会改下字幕来假装音频下到了。**
+1. **默认免登录。** 公开视频先不传 cookies 走默认客户端（公开 IP 上实测直接可下，且能拿到纯音频流）；被墙时第二枪换免登录播放器客户端 `youtube:player_client=android_vr`（裸 `android` 常被 YouTube 降级成只返回 storyboard，`android_vr` 是仍给媒体流的等效方案）。两枪都撞登录墙/机器人校验（数据中心 IP 常见）才需要 `--cookies-from-browser chrome`（或 firefox / safari）或 `--cookies 文件`。选流 `-f ba/b --audio-quality 160K`：优先纯音频流；免登录客户端只给低清合一流（如 360p itag 18）时退到它——抽完音频只留 audio.m4a，不归档视频；重编码时上限 160K AAC（人声够听）。探测哪组参数成功，下载和字幕就用哪组，同一条视频不反复换客户端撞墙。失败时每次尝试的半截 `audio.dl.*` 都会清掉，不留垃圾。
 2. **YouTube 签名需要 JS 运行时。** yt-dlp 默认只启用 deno。本技能在 PATH 里有 deno 或 node 时会显式启用。两个都没有，YouTube 解不开签名；不需要签名的直链仍可下。脚本用 `uvx --from yt-dlp --with yt-dlp-ejs`，EJS 组件留在 uv 缓存里。
 3. **不录直播。** `is_live` / 尚未开始的场会直接拒绝。已经落地的回放可以下。
 4. **一条链接一个视频。** 带 `list=` 的观看链接也只下这一个视频。
 5. **年龄限制、会员、私享**通常同样要 cookie。视频已删除或地区不可用，下不了就是下不了。
 6. **站点覆盖面 = 当前这版 yt-dlp。** B 站之类能下就能走，下不了就看 yt-dlp 的报错，本 skill 不给单个站点写特例。
-7. **官方字幕是侧车，不是文字稿。** 要带说话人的转写，用 yaya-asr（Apple Silicon / MLX）。要笔记，用 yaya-xspace，默认仍走本地转写。
+7. **官方字幕是侧车，不是文字稿。** 要带说话人的转写，用 yaya-asr（Apple Silicon 走 MLX/GPU，其余平台走 faster-whisper/CPU）。要笔记，用 yaya-xspace，默认仍走本地转写。
 
 ## 环境
 

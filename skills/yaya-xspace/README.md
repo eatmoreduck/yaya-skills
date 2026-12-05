@@ -40,7 +40,7 @@ bash skills/yaya-xspace/run.sh "<url>" --no-crosscheck
 bash skills/yaya-xspace/run.sh "<url>" --style riso
 ```
 
-YouTube 遇登录墙或年龄限制时加 `--cookies-from-browser chrome`。只有明确不想跑本地转写、且平台有官方字幕时才加 `--use-captions`（没有说话人分离；没有字幕就退回 yaya-asr）。转写仍要 Apple Silicon / MLX。只下音频、不蒸馏：`bash skills/yaya-vdl/run.sh "<url>"`。
+YouTube 下载默认免登录（默认客户端 → android_vr 两枪都不带 cookies）；仍撞登录墙或年龄限制才加 `--cookies-from-browser chrome`。只有明确不想跑本地转写、且平台有官方字幕时才加 `--use-captions`（没有说话人分离；没有字幕就退回 yaya-asr）。转写按平台自动选引擎：Apple Silicon 走 MLX/GPU，Linux 走 faster-whisper/CPU（Windows 同代码路径，未实测）。只下音频、不蒸馏：`bash skills/yaya-vdl/run.sh "<url>"`。
 
 完整参数见 `--help` 或 [SKILL.md](SKILL.md)。中间缓存齐全时重跑同一场，只会重新走一遍蒸馏，耗时仅数秒到一分钟。
 
@@ -111,6 +111,6 @@ Whisper 有个已知毛病：一旦开启“参考上文”且陷入重复，就
 ## 已知边界
 
 - **只能下开了录音、未过留存期的 Space**：主持人没开 "Record Space" → 无音频；超过 ~30 天 → 回放被删。私密 Space 需给 yt-dlp 加 cookie（仍是 yaya-xdl 那条，不走 `--cookies-from-browser`）。
-- **视频链接**：YouTube 经常要登录（`--cookies-from-browser`）和 JS 运行时（deno 或 node）。不录直播，不拉播放列表。默认本地 ASR；`--use-captions` 才用官方字幕，而且会在笔记头写明。没有 MLX 的机器，默认路径在转写阶段失败，音频已经留在 `out/`。
+- **视频链接**：下载默认免登录（默认客户端 → android_vr 两枪）；仍撞登录墙才给 `--cookies-from-browser`，JS 运行时（deno 或 node）仍需要。不录直播，不拉播放列表。默认本地 ASR（Apple Silicon=MLX/GPU，其它平台=faster-whisper/CPU）；`--use-captions` 才用官方字幕，而且会在笔记头写明。
 - **Whisper 偶有同音字错误**（如“弦外之音”转成“悬外之音”）：蒸馏层会依上下文修正，但精确搜索原文时请配合拼音或模糊搜索。
 - **蒸馏默认 `max_tokens=8000`**：超长场若触及上限，`distilled.md` 顶部会出现截断警告——按提示分段重蒸馏，别把残缺笔记当全量。

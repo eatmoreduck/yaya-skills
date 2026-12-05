@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/eatmoreduck/yaya-skills?style=social)](https://github.com/eatmoreduck/yaya-skills)
 [![Works with](https://img.shields.io/badge/Works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Windsurf%20%7C%20ZCode-blueviolet)](#安装)
-![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)
+![Platform](https://img.shields.io/badge/macOS%20Apple%20Silicon%20%2F%20Linux%20x86__64-black)
 ![Local](https://img.shields.io/badge/%E9%9F%B3%E9%A2%91-%E4%B8%8D%E5%87%BA%E6%9C%AC%E6%9C%BA-success)
 
 > **首期主打：X Space 录音转文字。** 开车、做饭时听到一段好内容，想记，手上忙着记不了；等忙完只剩个模糊印象，回放 30 天后还被平台直接删掉。一条链接，把一场两小时的 Space 变成按说话人分组、金句原话全保留的中文干货笔记，**外加一张可直接发出去的分享图**。
@@ -26,9 +26,9 @@ bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
 # → skills/yaya-xspace/out/<_h0ZHgeujpM>/distilled.md
 ```
 
-首次运行自动下载模型；两小时的场约 30 分钟出稿（GPU 转写与说话人分离并行跑）。
+首次运行自动下载模型；两小时的场约 30 分钟出稿（Apple Silicon 上 GPU 转写与说话人分离并行跑；Linux 走 CPU，120 秒切片实测转写约为 GPU 路径的 1/4 速度，完整场次未实测，见 yaya-asr 文档）。
 
-视频默认仍用本机 yaya-asr 转写（Apple Silicon / MLX），平台有字幕也不会偷偷换掉。YouTube 登录墙或年龄限制加 `--cookies-from-browser chrome`。只有明确不跑转写时才加 `--use-captions`（无说话人分离；没有字幕就退回 ASR）。只存音频、不蒸馏：`bash skills/yaya-vdl/run.sh "<url>"`。单口演讲请加 `--speakers 1`（不写时视频按自动聚类；Space 不写仍是 12）。
+视频默认仍用本机 yaya-asr 转写，平台有字幕也不会偷偷换掉。转写引擎按平台自动选：Apple Silicon 走 MLX/GPU，Linux 走 faster-whisper/CPU（慢一些，切片实测见 yaya-asr 文档；Windows 同代码路径，未实测）。YouTube 下载默认免登录（默认客户端 → android_vr 两枪都不带 cookies）；仍撞登录墙或年龄限制才加 `--cookies-from-browser chrome`。只有明确不跑转写时才加 `--use-captions`（无说话人分离；没有字幕就退回 ASR）。只存音频、不蒸馏：`bash skills/yaya-vdl/run.sh "<url>"`。单口演讲请加 `--speakers 1`（不写时视频按自动聚类；Space 不写仍是 12）。
 
 ## 看个真实效果（Demo）
 
@@ -58,7 +58,7 @@ bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
 **分层原则：上层依赖下层，依赖单向。**
 
 - **原子能力互不依赖**：`yaya-xdl` 只管下载 Space——链接进，audio.m4a 出（下载即归档）；`yaya-vdl` 只管下载普通视频——YouTube 等链接进，audio.m4a 出，不认识 Space；`yaya-asr` 只管转写——音频进，带说话人的文字出；`yaya-diarize` 只管分离——音频进，"谁在何时说话"的时间线出；`yaya-corpus` 只管合成——文字稿进，MP3 + 双语字幕出。都不带业务概念。
-- **`yaya-asr` 内部是流水线**：转写（MLX/GPU）一开始就后台拉起分离（yaya-diarize，CPU），两者**并行执行**，互不争抢。
+- **`yaya-asr` 内部是流水线**：转写（Apple Silicon=MLX/GPU，其它平台=faster-whisper/CPU）一开始就后台拉起分离（yaya-diarize，CPU），两者**并行执行**，互不争抢。
 - **`yaya-corpus` 是 `yaya-asr` 的反向镜像**：一个把声音变文字，一个把文字变声音。两者代码零依赖、各有独立环境，只是概念上互补。
 - **`yaya-xspace` 是场景编排**：Space 链接调 xdl，其它视频链接调 vdl，然后都调 asr，再加自己的蒸馏。每个环节只通过兄弟 skill 的 `run.sh` 调用，不重复实现。
 
@@ -102,7 +102,7 @@ bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
 
 | 模型 | 用途 | 体积 | 存放位置 | 下载源 |
 |---|---|---|---|---|
-| whisper-large-v3-turbo（MLX 版） | 语音转写 | **~1.5GB** | `~/.cache/huggingface/`（全局共享） | HuggingFace |
+| whisper-large-v3-turbo（MLX 版或 CTranslate2 版，按平台自动选） | 语音转写 | **~1.5GB** | `~/.cache/huggingface/`（全局共享） | HuggingFace |
 | pyannote 分割 + CAM++ 中文声纹 | 说话人分离 | ~33MB | `skills/yaya-asr/models/`（已 gitignore） | GitHub Releases |
 | Kokoro-82M（yaya-corpus 用） | 文字转语音 | ~337MB | `skills/yaya-corpus/models/kokoro/`（已 gitignore） | GitHub Releases |
 

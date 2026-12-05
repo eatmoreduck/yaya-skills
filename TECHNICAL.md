@@ -31,8 +31,9 @@ Space 链接
   ▼
 audio.m4a ──────────────────────────────┐
   │ ffmpeg → 16k wav                     │ 转写与分离唯一共享的输入
-  ├─► yaya-asr：MLX Whisper 转写（GPU）  │   ——两者无模型级依赖，因此可并行
-  │        └► 双参数交叉校验（GPU，接续） │
+  ├─► yaya-asr：Whisper 转写                  │   ——两者无模型级依赖，因此可并行
+  │     （Apple Silicon=MLX/GPU，其它=faster-whisper/CPU int8）
+  │        └► 双参数交叉校验（同引擎，接续）   │
   └─► yaya-diarize：sherpa-onnx 分离（CPU，后台进程）
   ▼
 词级时间戳 × 说话人时间线 → 按时间重叠归属 → 带说话人对话稿
@@ -40,7 +41,7 @@ audio.m4a ───────────────────────�
 智谱 glm 蒸馏 → distilled.md → 渲染 distilled.png（Chrome headless）
 ```
 
-- **GPU 转写 ∥ CPU 分离**：`asr.py` 转写一开始就 `Popen` 拉起 diarize，`transcribe()` 返回后 `wait()`。实测两边互不拖慢（MLX+ONNX 无资源争抢）。
+- **转写 ∥ 分离**：`asr.py` 转写一开始就 `Popen` 拉起 diarize，`transcribe()` 返回后 `wait()`。Apple Silicon 上实测两边互不拖慢（MLX GPU + ONNX CPU 无资源争抢）；Linux 上转写走 CPU，并行收益有限，但两者仍不互锁。
 - **唯一硬约束**：两个 MLX 进程绝不能并发（会崩），所以并行只发生在"MLX 转写 × ONNX 分离"之间。
 - 合并逻辑住在 asr：每个词的时间戳落在哪个说话人区间，就归给谁。
 
@@ -56,11 +57,11 @@ audio.m4a ───────────────────────�
 - 落盘规矩与 xdl 相同（临时名 `audio.dl.*` → 原子改名 `audio.m4a`，后缀过滤，不把 `audio.dl.*` 当成已完成文件），代码不共用——原子 skill 互不依赖。
 - `uvx --from yt-dlp --with yt-dlp-ejs`。yt-dlp 默认只启用 deno；PATH 里有 deno 或 node 时显式启用。不读本机 yt-dlp 配置（`--ignore-config`），一条链接只下一个视频（`--no-playlist`）。
 - YouTube 目录名是 11 位视频 ID；其它链接是站点+路径的稳定短名（丢掉 `t` / `list` / `utm_*` 这类不改变身份的参数）。
-- 遇到登录墙只报告，并提示 cookie。不换播放器客户端，也不改下字幕充当音频。
+- 默认免登录：先不传 cookies 走默认客户端；被墙 IP 换 `youtube:player_client=android_vr`（裸 android 常被降级成只返回 storyboard）。两枪都不行才提示 cookie。选流 `-f ba/b` 只取音频流（免登录只给低清合一流时抽完音频只留 audio.m4a），不改下字幕充当音频。
 - `--captions` 才另存 `captions.vtt`（人工优先于自动；自动里优先原语言）。没有字幕不算失败。正在直播直接拒绝。
 
 **yaya-asr（转写 + 编排）**
-- 转写引擎 `mlx-whisper` + `whisper-large-v3-turbo`（Apple MLX、GPU、词级时间戳）。
+- 转写引擎按平台自动选：Apple Silicon = `mlx-whisper` + `whisper-large-v3-turbo`（GPU、词级时间戳）；Linux = `faster-whisper` + 同名模型 CTranslate2 int8（CPU、较慢，实测见下）；Windows 走同一代码路径，未实测。可用 `--engine` 强制指定。
 - **双参数交叉校验**（默认开）：`condition_on_previous_text` 开/关各独立跑一遍，`difflib` 逐字 diff，产出 `asr.crosscheck.txt`（"第二遍有、主版本无"=疑似漏段）。防的是 Whisper 已知的静默跳段缺陷。
 - **缓存三层**（词级转写 / 第二遍转写 / 分离结果）均绑定**源文件内容指纹**（size+mtime_ns）与生成参数；写入用 tmp+rename 原子落盘；读取容错自愈（坏 JSON 自动删除重算）；旧格式缓存兼容放行。
 - 幻觉过滤只删"整段几乎就是幻觉句"的内容，真实发言里提到"明镜/MING PAO"等词不会被连坐删除。
@@ -120,7 +121,7 @@ skills/yaya-xspace/out/<space-id>/
 
 | 模型 | 用途 | 体积 | 位置 | 来源 |
 |---|---|---|---|---|
-| whisper-large-v3-turbo（MLX 版） | 语音转写 | ~1.5GB | `~/.cache/huggingface/`（全局共享） | HuggingFace |
+| whisper-large-v3-turbo（MLX 版或 CTranslate2 版，按平台自动选） | 语音转写 | ~1.5GB | `~/.cache/huggingface/`（全局共享） | HuggingFace |
 | sherpa-onnx-pyannote-segmentation-3-0 | 说话人切分 | 5.7MB | `skills/yaya-asr/models/` | GitHub Releases |
 | 3D-Speaker CAM++ 中文声纹 | 声纹提取 | 27MB | 同上 | GitHub Releases |
 | Kokoro-82M（`kokoro-v1.0.onnx` + `voices-v1.0.bin`） | 文字转语音（yaya-corpus） | 337MB | `skills/yaya-corpus/models/kokoro/` | GitHub Releases |
@@ -166,11 +167,24 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 # 各阶段耗时直接读运行日志的 [HH:MM:SS] 前缀
 ```
 
+### 2.5 Linux CPU 路径（faster-whisper）短切片冒烟
+
+**环境**：Linux x86_64 / Intel Xeon 8 核 / 无 NVIDIA。**样本**：120 秒中文切片（真实点播音频）。引擎 faster-whisper 1.2.1 + large-v3-turbo（CTranslate2 int8）。完整长场次尚未实测。
+
+| 阶段 | 耗时 | 吞吐 | 说明 |
+|---|---|---|---|
+| 转写（主版本，词级时间戳） | 40s | 3.0× 实时 | CPU int8 |
+| 交叉校验 | 34s | 3.5× 实时 | 与分离并行 |
+| 说话人分离 | ~17s | 7× 实时 | 另一轮含模型加载的实测；本轮命中缓存，并行被转写掩盖 |
+| **全流程墙钟** | **~74s** | 1.6× 音频时长 | 转写+交叉校验为关键路径 |
+
+对照 §2.1 同阶段 Apple Silicon 实测（主版本 11.9×、交叉校验 23.0× 实时），CPU 转写约为 GPU 的 1/4 速度；产物格式两条路径完全一致。
+
 ---
 
 ## 3. 已知边界（技术侧）
 
 - 说话人分离不标注重叠语音（两人同说归一人）；说话人编号按出场顺序，非真实姓名。
 - 中文 ASR 有同音字错误（"弦外之音"→"悬外之音"），蒸馏层做上下文纠正，但精确搜索建议配合拼音/模糊匹配。
-- 非 Apple Silicon：转写引擎需换 `sherpa-onnx` ASR 或 `faster-whisper`（分离部分本身已全平台）。视频链接的默认路径同样停在这一步；`--use-captions` 只在平台有字幕时能绕过转写，而且笔记头会写明。
-- YouTube：登录墙 / 机器人校验要 cookie（`--cookies-from-browser` 或 `--cookies`）。签名要 deno 或 node。不录直播，不拉播放列表。yaya-vdl 不换播放器客户端绕墙。
+- 非 Apple Silicon：转写自动走 `faster-whisper`（CPU，CTranslate2 int8），同模型同产物格式；速度约为 Apple Silicon GPU 路径的 1/4（120 秒切片实测见 §2.5 与 yaya-asr SKILL.md，完整场次未实测），`--engine` 可强制指定。Windows 同代码路径，未实测。`--use-captions` 仍是显式字幕捷径，不变默认。
+- YouTube：vdl 默认免登录（默认客户端 → android_vr 两枪，被墙 IP 才需要 cookie——`--cookies-from-browser` 或 `--cookies`）。签名要 deno 或 node。不录直播，不拉播放列表。
