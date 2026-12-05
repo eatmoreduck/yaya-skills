@@ -1,6 +1,6 @@
 ---
 name: yaya-asr
-description: Transcribes any audio or video file into speaker-labeled text entirely on the local machine — no cloud, no login, no API key. Outputs plain text, SRT subtitles, an A/B dialogue transcript, and structured JSON. Use when the user shares a recording (meeting, interview, podcast, lecture, voice memo) and wants a transcript, subtitles, or "谁说了什么"; or says "转写", "语音转文字", "会议纪要", "录音转文字", "做字幕", "who said what". Apple Silicon required for the fast MLX path.
+description: Transcribes any audio or video file into speaker-labeled text entirely on the local machine — no cloud, no login, no API key. Outputs plain text, SRT subtitles, an A/B dialogue transcript, and structured JSON. Use when the user shares a recording (meeting, interview, podcast, lecture, voice memo) and wants a transcript, subtitles, or "谁说了什么"; or says "转写", "语音转文字", "会议纪要", "录音转文字", "做字幕", "who said what". Engine is picked per platform: Apple Silicon runs MLX/GPU, other platforms run faster-whisper on CPU (slower, same outputs; verified on Linux x86_64 — Windows shares the code path but is untested).
 version: 0.1.0
 metadata:
   openclaw:
@@ -17,7 +17,7 @@ metadata:
 
 这是整个 yaya 系列的**原子能力**。它不认识任何业务概念（不知道什么是 Space、会议、播客）——只做一件事：音频进，文字出。
 
-内部是**流水线**：转写（MLX/GPU）一开始就以后台进程拉起说话人分离（[yaya-diarize](../yaya-diarize/)，CPU），两者并行执行、互不争抢——分离已拆分为兄弟 skill，本 skill 只负责调用与合并。
+内部是**流水线**：转写一开始就以后台进程拉起说话人分离（[yaya-diarize](../yaya-diarize/)，CPU），两者并行执行——转写引擎按平台自动选：Apple Silicon 走 **MLX/GPU**，Linux x86_64 走 **faster-whisper（CPU，int8）**，两条路径产物完全一致（Windows 走同一代码路径，未实测）。分离已拆分为兄弟 skill，本 skill 只负责调用与合并。
 
 ## 何时使用
 
@@ -66,10 +66,11 @@ bash {baseDir}/run.sh "/path/to/talk.wav" -o ./output
 |---|---|---|
 | `uv` | 建 venv、下 Python | 需预装 |
 | `ffmpeg` | 音频/视频转码 | 需预装（系统不自带） |
-| `mlx-whisper` | 本地转写（**Apple Silicon 专用**） | 脚本自动装 |
-| `sherpa-onnx` | 说话人分离 | 脚本自动装 |
+| `mlx-whisper` | 本地转写（Apple Silicon，MLX/GPU） | 脚本按平台自动装 |
+| `faster-whisper` | 本地转写（非 Apple Silicon，CPU int8） | 脚本按平台自动装 |
+| `sherpa-onnx` | 说话人分离（全平台） | 脚本自动装 |
 
-> **非 Apple Silicon**：转写引擎需换成 `sherpa-onnx` 自带 ASR 或 `faster-whisper`（两者都有 Win/Linux 轮子）。分离部分（sherpa-onnx）本身已全平台。
+> 转写引擎按平台二选一（`run.sh` 建环境时决定）：Apple Silicon 装 mlx-whisper，其余装 faster-whisper；`--engine {auto,mlx,fw}` 可强制。Linux CPU 实测速度见「已知边界」。Windows：引擎代码路径与 Linux 相同（非 Apple Silicon 一律 faster-whisper），未实测。
 
 ## 上游与下游
 
@@ -83,3 +84,4 @@ bash {baseDir}/run.sh "/path/to/talk.wav" -o ./output
 2. **不标注重叠语音**（两人同时说时归给一人）。
 3. **不含下载功能**——只处理你已有的文件。
 4. Whisper 有**同音字错误**（"弦外之音"可能被转成"悬外之音"）。搜索关键词时请配合模糊/拼音搜索，别只做精确匹配。
+5. **速度按平台差很多**。Linux x86_64 短切片实测（无 NVIDIA，8 核 Xeon，CPU int8，120 秒中文切片，含分离）：主版本转写 40s（3.0× 实时）+ 交叉校验 34s，分离 ~17s 并行被掩盖，全流程墙钟 ~74s——转写速度约为 Apple Silicon（M1 Pro GPU，同阶段 11.9× 实时）的 1/4。完整长场次在 Linux 上尚未实测；Windows 未实测（引擎代码路径与 Linux 相同）。

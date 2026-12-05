@@ -3,10 +3,12 @@
 yaya-asr —— 本地语音转文字（带说话人）
 
 把任意音频/视频变成带说话人标注的文字稿。纯本地、免费、零登录。
-Apple Silicon 用 MLX 加速；输出标准格式，可被其它工具/流水线复用。
+Apple Silicon 走 MLX（GPU）；Linux / 其它平台走 faster-whisper（CPU，int8）。
+输出标准格式，可被其它工具/流水线复用，两条引擎路径的产物完全一致。
 
-转写（MLX/GPU）与说话人分离（兄弟 skill yaya-diarize，CPU）**并行执行**：
+转写（引擎）与说话人分离（兄弟 skill yaya-diarize，CPU）**并行执行**：
 转写一开始就以后台进程拉起分离，两者互不争抢。
+（MLX 路径是 GPU×CPU 零争抢；CPU 路径上转写与分离同为 CPU，并行收益有限但仍不互锁。）
 
 用法:
     python3 asr.py <音频或视频文件>
@@ -14,6 +16,7 @@ Apple Silicon 用 MLX 加速；输出标准格式，可被其它工具/流水线
     python3 asr.py talk.mp4 --speakers 12 -o ./out
     python3 asr.py audio.wav --no-diarize          # 只转写不分离
     python3 asr.py audio.wav --no-crosscheck       # 省一半时间
+    python3 asr.py audio.wav --engine fw           # 强制 faster-whisper（默认自动选）
 
 输出（默认与输入同目录，可用 -o 指定）:
     <name>.txt          纯文本
@@ -120,16 +123,74 @@ def to_16k_wav(src: Path, dest: Path, src_fp: str = "") -> Path:
 # ══════════════════════════════════════════════════════════════
 # 转写
 # ══════════════════════════════════════════════════════════════
-def _run_whisper(wav: Path, word_ts: bool, cond_prev: bool):
-    import mlx_whisper
+WHISPER_LANG = "zh"
+# faster-whisper（CTranslate2）用的模型。int8 量化后 ~1GB 内，
+# 从 HF 拉（免 token），MLX 与 FW 各自的模型缓存互不相干。
+FW_MODEL = "large-v3-turbo"
+
+
+def pick_engine() -> str:
+    """默认引擎：Apple Silicon → mlx（GPU），其余 → fw（faster-whisper，CPU）。"""
+    import platform
+    if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+        return "mlx"
+    return "fw"
+
+
+_FW_MODEL_CACHE: dict = {}
+
+
+def _fw_model():
+    """faster-whisper 模型进程内复用：主版本 + 交叉校验两次转写只加载一次。"""
+    if "model" not in _FW_MODEL_CACHE:
+        import os
+        from faster_whisper import WhisperModel
+        _FW_MODEL_CACHE["model"] = WhisperModel(
+            FW_MODEL, device="cpu", compute_type="int8",
+            cpu_threads=max(1, os.cpu_count() or 4))
+    return _FW_MODEL_CACHE["model"]
+
+
+def _run_fw(wav: Path, word_ts: bool, cond_prev: bool):
+    """faster-whisper（CPU / CTranslate2 int8）。返回与 mlx 同形的结果，
+    下游归一化只写一份。segments 是生成器，必须在这里消费完。
+
+    传 float32 ndarray 而不是文件路径：fw 1.2.1 对路径会走 PyAV 解码，
+    而它声明的 av>=11 不封顶，PyAV≥14 已删 metadata_errors 参数，直接
+    TypeError。我们本来就产出 16kHz 单声道 PCM wav，soundfile 读进来
+    喂数组即可，不经过 PyAV，也免去一次重复解码。"""
+    import soundfile as sf
+    audio = sf.read(str(wav), dtype="float32")[0]
+    segments, _info = _fw_model().transcribe(
+        audio, language=WHISPER_LANG,
+        word_timestamps=word_ts, condition_on_previous_text=cond_prev,
+        vad_filter=False)
+    segs = []
+    for s in segments:
+        seg = {"start": s.start, "end": s.end, "text": s.text}
+        if word_ts:
+            seg["words"] = [{"word": w.word, "start": w.start, "end": w.end}
+                            for w in (s.words or [])]
+        segs.append(seg)
+    return {"text": "".join(s["text"] for s in segs), "segments": segs}
+
+
+def _run_whisper(wav: Path, word_ts: bool, cond_prev: bool, engine: str):
+    if engine == "fw":
+        return _run_fw(wav, word_ts, cond_prev)
+    try:
+        import mlx_whisper
+    except ImportError:
+        sys.exit("❌ 本机没有 mlx-whisper（Apple Silicon 专用）。"
+                 "Linux/Windows 用默认引擎即可；执意要 MLX 请在 Mac 上跑。")
     return mlx_whisper.transcribe(
-        str(wav), path_or_hf_repo=WHISPER_REPO, language="zh",
+        str(wav), path_or_hf_repo=WHISPER_REPO, language=WHISPER_LANG,
         word_timestamps=word_ts, condition_on_previous_text=cond_prev,
         verbose=False)
 
 
 def transcribe(wav: Path, workdir: Path, cross_check: bool = True,
-               src_fp: str = "") -> dict:
+               src_fp: str = "", engine: str = "mlx") -> dict:
     """本地转写（主版本，带词级时间戳）。cross_check 会再跑一遍做差异比对。
 
     缓存带源文件指纹：文件名相同但内容变了会自动作废重算；
@@ -149,9 +210,9 @@ def transcribe(wav: Path, workdir: Path, cross_check: bool = True,
             data = disk  # 旧格式缓存，兼容放行
             log("转写缓存已存在（旧格式），跳过")
     if data is None:
-        log("本地转写中（主版本，词级时间戳）…")
+        log(f"本地转写中（{engine}，主版本，词级时间戳）…")
         t = time.time()
-        r = _run_whisper(wav, word_ts=True, cond_prev=True)
+        r = _run_whisper(wav, word_ts=True, cond_prev=True, engine=engine)
         log(f"转写完成 {time.time()-t:.0f}s, {len(r['segments'])} 段")
         data = {"text": r["text"],
                 "segments": [{"start": s["start"], "end": s["end"], "text": s["text"],
@@ -161,11 +222,12 @@ def transcribe(wav: Path, workdir: Path, cross_check: bool = True,
         _atomic_write_json(cache, {"fp": src_fp, "data": data})
 
     if cross_check:
-        _cross_check(wav, workdir, data, src_fp)
+        _cross_check(wav, workdir, data, src_fp, engine=engine)
     return data
 
 
-def _cross_check(wav: Path, workdir: Path, primary: dict, src_fp: str = "") -> None:
+def _cross_check(wav: Path, workdir: Path, primary: dict, src_fp: str = "",
+                 engine: str = "mlx") -> None:
     """双参数交叉校验：换参数再转一遍，逐字 diff，标出可疑区段。
 
     Whisper 开 condition_on_previous_text 时可能静默跳段（人听到了但转写没有）。
@@ -187,7 +249,7 @@ def _cross_check(wav: Path, workdir: Path, primary: dict, src_fp: str = "") -> N
     if alt is None:
         log("交叉校验：换参数重转一遍（约再花同样时间）…")
         t = time.time()
-        r = _run_whisper(wav, word_ts=False, cond_prev=False)
+        r = _run_whisper(wav, word_ts=False, cond_prev=False, engine=engine)
         alt = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in r["segments"]]
         _atomic_write_json(cc, {"fp": src_fp, "segments": alt})
         log(f"交叉校验转写完成 {time.time()-t:.0f}s, {len(alt)} 段")
@@ -432,6 +494,9 @@ def main() -> int:
     ap.add_argument("--no-diarize", action="store_true", help="只转写，不做说话人分离")
     ap.add_argument("--no-crosscheck", action="store_true",
                     help="跳过双参数交叉校验（省一半转写时间）")
+    ap.add_argument("--engine", choices=("auto", "mlx", "fw"), default="auto",
+                    help="转写引擎：auto=Apple Silicon 选 mlx（GPU），其余选 fw"
+                         "（faster-whisper，CPU int8，较慢）。默认 auto")
     ap.add_argument("--keep-wav", action="store_true", help="保留中间 16k wav")
     args = ap.parse_args()
 
@@ -451,6 +516,10 @@ def main() -> int:
     src_fp = _fp(src)
     wav = to_16k_wav(src, workdir / "audio16k.wav", src_fp)
 
+    engine = pick_engine() if args.engine == "auto" else args.engine
+    log(f"转写引擎: {engine}" + ("（MLX/GPU）" if engine == "mlx"
+                                 else "（faster-whisper / CPU，速度见 SKILL.md）"))
+
     # 分离以后台进程与转写并行（CPU 分离 ∥ GPU 转写，互不争抢）；
     # 缓存目录传自己的 .asr，diarize 的缓存与历史版本同位置同格式，可直接复用
     diar = None
@@ -465,7 +534,8 @@ def main() -> int:
              "--workdir", str(workdir), "--speakers", str(args.speakers),
              "--threshold", str(args.threshold)])
 
-    tx = transcribe(wav, workdir, cross_check=not args.no_crosscheck, src_fp=src_fp)
+    tx = transcribe(wav, workdir, cross_check=not args.no_crosscheck,
+                    src_fp=src_fp, engine=engine)
 
     if args.no_diarize:
         merged, stats = [], {"num_speakers": 0}

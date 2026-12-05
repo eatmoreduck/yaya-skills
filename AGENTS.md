@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Leon (eatmoreduck) 的个人单仓多 skill 仓库：本地优先的 Agent Skills，把录音变成文字、把 X Space 蒸馏成中文干货笔记。面向用户的文档、commit message、对话一律用中文。
+Leon (eatmoreduck) 的个人单仓多 skill 仓库：本地优先的 Agent Skills，把录音和视频变成文字、把 X Space 蒸馏成中文干货笔记。面向用户的文档、commit message、对话一律用中文。
 
 ## 结构与依赖（改代码前必看）
 
@@ -17,15 +17,17 @@ skills/
 - **依赖单向**：`yaya-xspace → yaya-xdl（Space）或 yaya-vdl（其它视频）+ yaya-asr`、`yaya-asr → yaya-diarize`；兄弟 skill 一律经 `run.sh` 子进程调用、靠相邻目录寻址。xdl/vdl/asr/diarize/corpus 是原子能力，互不依赖、不认识业务概念（corpus 在概念上是 asr 的镜像——文字进音频出——但代码零依赖，自带 `.venv`）。不许反向依赖、不许复制实现。
 - **视频不进 yaya-xdl**。通用视频音频是 `yaya-vdl`（临时名 + 原子改名 + 后缀过滤，不和 Space 的 `ytdlp_runner.py` 缠在一起）。`yaya-xspace` 只做分流：Space 链接 / 13–14 位 ID → yaya-xdl（原路径不动）；其它 `http(s)` → yaya-vdl；然后同一条 asr + 蒸馏。官方字幕仅 `--use-captions` 显式启用，缺字幕就退回 yaya-asr 并写明；默认即使探测到字幕也不跳过本地转写。视频未传 `--speakers` 时用 `-1`；**Space 默认 12 不许改成 -1**。
 - **数据位置**（Leon 拍板，无例外）：产物/音频归档/缓存一律放 skill 自己的 `out/`（distill.py/xdl.py 各自的 `OUT_ROOT` 常量）——skill 数据跟 skill 走，删 skill 目录=删数据，`git pull` 不动未跟踪的 out/。**没有 YAYA_HOME 之类的搬移开关**——数据不许放 skill 外。`skills/*/out/` 已 .gitignore **整目录忽略**（私人 Space 笔记+音频绝不能进公开仓库）；`demo/` 是手工挑选、随仓库公开的样例产出，别和 out/ 混。不用 /tmp 存要留的东西（重启即清，违背下载即归档）。音频默认保留（下载即归档），`--no-keep-audio` 才删。
-- **asr 内部流水线并行**：转写（MLX/GPU）开始时以后台进程拉起 yaya-diarize（CPU 分离），`transcribe` 返回后 `wait()`。实测 GPU/CPU 零争抢；**但两个 MLX 进程绝不能并发**（会崩/拖死）——别把并行改成"再起一个转写进程"。
+- **asr 内部流水线并行**：转写（Apple Silicon=MLX/GPU，其它平台=faster-whisper/CPU）开始时以后台进程拉起 yaya-diarize（CPU 分离），`transcribe` 返回后 `wait()`。Apple Silicon 上实测 GPU/CPU 零争抢；**但两个 MLX 进程绝不能并发**（会崩/拖死）——别把并行改成"再起一个转写进程"。
 - **新增 skill 必须登记** `.claude-plugin/marketplace.json` 的 `plugins[0].skills[]`——`source: "./"` 且显式列出时只加载列出的目录，不会自动扫描 `skills/`。步骤见根 README「如何新增一个 skill」。
 - **代码公开，产物不公开**（Leon 拍板）：仓库是公开的，**代码、文档、模板随仓库走没问题，但每次跑 skill 生成的内容绝不许进 git**——转写稿、蒸馏稿、逐字稿、说话人映射、音频、字幕、发布清单，全都是私人内容。全部落在 `skills/*/out/` 下，由 `.gitignore` 整目录挡住（`git check-ignore skills/*/out/**` 必须命中）。新增 skill 时**不许**把产物根目录设到 `out/` 之外、不许加「产物输出到仓库内其他位置」的开关；想让用户看到样例就放 `demo/`，且必须是手工挑选过的。要验证墙还在，别造文件测（会误删），直接用 `git check-ignore --no-index -v --stdin` 喂路径判断。
 
-## 验证命令（无测试套件，按此组合验证）
+## 验证命令（单测 + 编译 + 端到端，按此组合验证）
 
 ```bash
 skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xspace/captions.py skills/yaya-xdl/xdl.py skills/yaya-vdl/vdl.py skills/yaya-diarize/diarize.py skills/yaya-xspace/card.py
 bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-vdl/run.sh && bash -n skills/yaya-diarize/run.sh && bash -n skills/yaya-corpus/run.sh
+# 单元测试：分流 / YouTube ID / vdl 免登录契约（纯标准库，不联网不下载，在仓库根目录跑）
+skills/yaya-asr/.venv/bin/python -m unittest discover -s tests -v
 # 端到端：跑一场已有数据的 Space（数据在 skills/yaya-xspace/out/ 下，缓存命中时只花一次 LLM 调用）
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/1oKMvNAwRdNGQ"
 ```
@@ -62,3 +64,10 @@ Python 环境在 `skills/yaya-asr/.venv`（uv 管理，3.13），别用系统 py
 **文档分工**（Leon 定的）：README（中英双版）只做产品介绍、别塞技术细节；架构概要、缓存/并行设计、性能实测放 `TECHNICAL.md`，README 里只留一行链接。
 
 **README 中英联动（硬规则）**：改 `README.md`（中文）必须同步改 `README.en.md`（英文），反之亦然——新增、修改、删除逐条对应，不允许只落一版。提交前自查：`git diff` 里 README.md 与 README.en.md 的改动点应能一一对应；SKILL.md 的 `description`/frontmatter 同理（它是 Agent 的路由入口）。
+
+**更新模块必须同步更新文档（硬规则）。** 改了任何 skill 的对外行为、命令行、平台支持、默认值、依赖或限制，必须在**同一份改动**里更新用户文档，不允许代码先合、文档后补。范围：
+- 根 `README.md` + `README.en.md`（产品介绍层，中英必须一起改，联动规则见上）
+- 该 skill 自己的 `README.md` / `SKILL.md`（对外契约与用法）
+- 架构、缓存、性能等技术事实放 `TECHNICAL.md`，README 只留一行链接（文档分工见上）
+
+提交前自查：用户按当前 README 操作，应能得到与代码一致的行为。内部重构若完全不改变对外行为，可以不改产品 README，但仍要改被它影响的 SKILL.md / TECHNICAL.md / AGENTS.md。性能/耗时数字必须来自真实运行——没有实测就写「未实测」，不许留「实测见 xxx」的空引用。

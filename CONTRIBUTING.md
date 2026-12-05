@@ -18,14 +18,16 @@
 - **数据跟 skill 走**：产物/音频/缓存一律放 skill 自己的 `out/`，没有搬移开关。`out/` 已整目录 gitignore——私人 Space 的音频和笔记**绝不能**进公开仓库，`demo/` 是手工挑选的公开样例，别混。
 - **「蒸馏」不是「总结」**：契约是收率——砍寒暄口头语，但金句原话、关键名词、每人主张、枚举清单一项不许丢。提示词里写「总结」LLM 会往简短优化，这是错的。
 - **对外文本不出现说话人字母标签**：`dialog.txt` / `dialog.srt` / `distilled.md` 用真名；`labeled.json` / `turns.json` 保持字母（机器接口）。
+- **更新模块必须同步更新文档**：改了对外行为、命令行、平台支持、默认值、依赖或限制，同一份改动里就要更新用户文档（README 中英一起改；技术细节进 TECHNICAL.md）——完整范围见 AGENTS.md 的「更新模块必须同步更新文档（硬规则）」。
 
 ## 提交与验证
 
-无测试套件，验证靠这组命令（见 AGENTS.md）：
+验证靠这组命令（单测 + 编译 + 端到端，见 AGENTS.md）：
 
 ```bash
 skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xspace/captions.py skills/yaya-xdl/xdl.py skills/yaya-vdl/vdl.py skills/yaya-diarize/diarize.py
 bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-vdl/run.sh && bash -n skills/yaya-diarize/run.sh
+skills/yaya-asr/.venv/bin/python -m unittest discover -s tests -v
 # 端到端：跑一场已有缓存的 Space，缓存命中时只花一次 LLM 调用
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<id>"
 ```

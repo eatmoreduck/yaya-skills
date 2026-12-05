@@ -7,7 +7,7 @@ English | [简体中文](README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/eatmoreduck/yaya-skills?style=social)](https://github.com/eatmoreduck/yaya-skills)
 [![Works with](https://img.shields.io/badge/Works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Windsurf%20%7C%20ZCode-blueviolet)](#install)
-![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)
+![Platform](https://img.shields.io/badge/macOS%20Apple%20Silicon%20%2F%20Linux%20x86__64-black)
 ![Local](https://img.shields.io/badge/audio-never%20leaves%20your%20machine-success)
 
 > **Wave 1: turn X Space audio into text.** You catch something great while driving or cooking and want to note it down — but your hands are busy. By the time you're free, all that's left is a vague impression, and the replay gets deleted after 30 days anyway. One link turns a two-hour Space into speaker-grouped notes with every quotable line preserved verbatim — **plus a ready-to-post share card**.
@@ -28,9 +28,9 @@ bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
 # → skills/yaya-xspace/out/<_h0ZHgeujpM>/distilled.md
 ```
 
-Models download automatically on first run. A two-hour Space takes about 30 minutes — GPU transcription and speaker separation run in parallel.
+Models download automatically on first run. A two-hour Space takes about 30 minutes on Apple Silicon — GPU transcription and speaker separation run in parallel (Linux runs on CPU: a 120-second slice measured at roughly 1/4 the GPU transcription speed; full sessions not yet benchmarked — see the yaya-asr docs).
 
-Video links still use local yaya-asr by default (Apple Silicon / MLX). Official captions are not swapped in just because they exist. For a YouTube sign-in wall or age gate, add `--cookies-from-browser chrome`. Pass `--use-captions` only when you explicitly skip local transcription (no speaker separation; if the platform has no captions, the run falls back to ASR). Audio only, no notes: `bash skills/yaya-vdl/run.sh "<url>"`. A single-speaker talk should pass `--speakers 1` (omit it and a video uses automatic clustering; a Space still defaults to 12).
+Video links still use local yaya-asr by default; official captions are not swapped in just because they exist. The transcription engine is picked per platform: Apple Silicon uses MLX/GPU, Linux uses faster-whisper on CPU (slower — slice-level measurements in the yaya-asr docs; Windows shares the code path, untested). YouTube downloads are login-free by default (default client → android_vr, both without cookies); only when both hit a sign-in wall or age gate, add `--cookies-from-browser chrome`. Pass `--use-captions` only when you explicitly skip local transcription (no speaker separation; if the platform has no captions, the run falls back to ASR). Audio only, no notes: `bash skills/yaya-vdl/run.sh "<url>"`. A single-speaker talk should pass `--speakers 1` (omit it and a video uses automatic clustering; a Space still defaults to 12).
 
 ## See it on a real session
 
@@ -60,7 +60,7 @@ Four card styles are built in — switch with `--style` (click a name to open th
 **Layering rule: upper layers depend on lower ones, one direction only.**
 
 - **Atomic skills know nothing about each other**: `yaya-xdl` only downloads Spaces — a link in, `audio.m4a` out (download = archive); `yaya-vdl` only downloads ordinary videos — a YouTube-or-similar link in, `audio.m4a` out, and it does not know what a Space is; `yaya-asr` only transcribes — audio in, speaker-labeled text out; `yaya-diarize` only separates — audio in, a "who spoke when" timeline out; `yaya-corpus` only synthesizes — a script in, MP3 + bilingual subtitles out. No business concepts in any of them.
-- **`yaya-asr` is a pipeline inside**: transcription (MLX/GPU) spawns separation ([yaya-diarize](skills/yaya-diarize/), CPU) in a background process the moment it starts. Both run **in parallel** without contending for resources.
+- **`yaya-asr` is a pipeline inside**: transcription (Apple Silicon = MLX/GPU, other platforms = faster-whisper on CPU) spawns separation ([yaya-diarize](skills/yaya-diarize/), CPU) in a background process the moment it starts. Both run **in parallel** without contending for resources.
 - **`yaya-corpus` is the mirror image of `yaya-asr`**: one turns sound into text, the other turns text into sound. They share no code and each has its own environment — they complement each other conceptually only.
 - **`yaya-xspace` is the orchestrator**: a Space link calls xdl, any other video link calls vdl, then both call asr and the same distillation step. Every stage is invoked through the sibling skill's `run.sh` — no duplicated implementation.
 
@@ -104,7 +104,7 @@ Running locally also means: free, zero logins, no cloud accounts.
 
 | Model | Purpose | Size | Location | Source |
 |---|---|---|---|---|
-| whisper-large-v3-turbo (MLX) | Transcription | **~1.5GB** | `~/.cache/huggingface/` (shared globally) | HuggingFace |
+| whisper-large-v3-turbo (MLX or CTranslate2 build, picked per platform) | Transcription | **~1.5GB** | `~/.cache/huggingface/` (shared globally) | HuggingFace |
 | pyannote segmentation + CAM++ voiceprint | Speaker separation | ~33MB | `skills/yaya-asr/models/` (gitignored) | GitHub Releases |
 | Kokoro-82M (for yaya-corpus) | Text-to-speech | ~337MB | `skills/yaya-corpus/models/kokoro/` (gitignored) | GitHub Releases |
 

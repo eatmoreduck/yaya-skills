@@ -11,10 +11,17 @@ if [ $# -lt 1 ]; then
 fi
 
 # 首次运行：建独立环境（复用全局 whisper 模型缓存，不重复下载 1.5G）
+# 转写引擎按平台二选一：Apple Silicon → mlx-whisper（GPU）；其余 → faster-whisper（CPU int8）。
+# 分离（sherpa-onnx）两条路径共用，Linux x86_64 / macOS / Windows 都有轮子。
 if [ ! -x .venv/bin/python ]; then
   echo "首次运行：创建独立环境（复用全局 whisper 模型缓存）…" >&2
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64|Darwin-aarch64) ENGINE_PKG="mlx-whisper" ;;
+    *)                           ENGINE_PKG="faster-whisper" ;;
+  esac
+  echo "转写引擎：$ENGINE_PKG" >&2
   uv venv .venv --python 3.13
-  uv pip install --python .venv/bin/python mlx-whisper sherpa-onnx soundfile numpy
+  uv pip install --python .venv/bin/python "$ENGINE_PKG" sherpa-onnx soundfile numpy
 fi
 
 # 首次运行：下说话人分离模型（约 35MB，不需 HF token）
