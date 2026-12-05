@@ -12,13 +12,14 @@
 ```
 skills/
 ├── yaya-xdl/       原子能力：X Space 链接 → audio.m4a（yt-dlp，下载即归档）
+├── yaya-vdl/       原子能力：YouTube 等视频链接 → audio.m4a（yt-dlp，下载即归档；不处理 Space）
 ├── yaya-asr/       原子能力：音频 → 带说话人文字（转写 + 编排分离并行）
 ├── yaya-diarize/   原子能力：音频 → 说话人时间线 turns.json
 ├── yaya-corpus/    原子能力：文字稿 → 可听语料（校验 → 清洗分段 → Kokoro TTS → MP3 + 双语字幕）
-└── yaya-xspace/    编排层：调 xdl → 调 asr → 合并 → 蒸馏 → 出图
+└── yaya-xspace/    编排层：Space 调 xdl / 其它视频调 vdl → 调 asr → 蒸馏 → 出图
 ```
 
-依赖单向：`yaya-xspace → yaya-xdl + yaya-asr`，`yaya-asr → yaya-diarize`。兄弟 skill 之间只通过各自的 `run.sh` 子进程调用、按相邻目录寻址，不共享代码。命名约定、新增 skill 三步骤见根 README。
+依赖单向：`yaya-xspace → yaya-xdl（Space）或 yaya-vdl（其它视频）+ yaya-asr`，`yaya-asr → yaya-diarize`。兄弟 skill 之间只通过各自的 `run.sh` 子进程调用、按相邻目录寻址，不共享代码。命名约定、新增 skill 三步骤见根 README。视频下载不进 yaya-xdl：Space 的 ID 正则包装和通用视频下载是两件事。
 
 `yaya-corpus` 是 `yaya-asr` 的**反向镜像**——asr 把声音变成文字，corpus 把文字变成声音。两者**代码零依赖**（各有独立 `.venv` 与模型目录），只是概念上互补；正因为互不认识，一条从 Space 到语料到笔记的链路才能随时拆开单独用。
 
@@ -45,10 +46,18 @@ audio.m4a ───────────────────────�
 
 ### 1.3 各模块实现要点
 
-**yaya-xdl（下载）**
+**yaya-xdl（Space 下载）**
 - 先下临时名 `audio.dl.*`，完整后原子改名 `audio.m4a`——路径上永远不存在"半截文件冒充完整音频"。
 - 中断残留自动清理；只认音视频扩展名（`_audio_files()`），转写产物/`.part` 永远不会被误当音频。
 - 附带 `meta.json`（Space 标题/时长），供下游做笔记头。
+- 入口经 `ytdlp_runner.py` 把 Space ID 正则放宽到 13–14 位。这层包装不给通用视频用。
+
+**yaya-vdl（视频下载）**
+- 落盘规矩与 xdl 相同（临时名 `audio.dl.*` → 原子改名 `audio.m4a`，后缀过滤，不把 `audio.dl.*` 当成已完成文件），代码不共用——原子 skill 互不依赖。
+- `uvx --from yt-dlp --with yt-dlp-ejs`。yt-dlp 默认只启用 deno；PATH 里有 deno 或 node 时显式启用。不读本机 yt-dlp 配置（`--ignore-config`），一条链接只下一个视频（`--no-playlist`）。
+- YouTube 目录名是 11 位视频 ID；其它链接是站点+路径的稳定短名（丢掉 `t` / `list` / `utm_*` 这类不改变身份的参数）。
+- 遇到登录墙只报告，并提示 cookie。不换播放器客户端，也不改下字幕充当音频。
+- `--captions` 才另存 `captions.vtt`（人工优先于自动；自动里优先原语言）。没有字幕不算失败。正在直播直接拒绝。
 
 **yaya-asr（转写 + 编排）**
 - 转写引擎 `mlx-whisper` + `whisper-large-v3-turbo`（Apple MLX、GPU、词级时间戳）。
@@ -62,6 +71,9 @@ audio.m4a ───────────────────────�
 - 缓存与 asr 共享（同一文件 `asr.diarization.json`，落在 `.audio.asr/`），拆分 skill 前的存量缓存零重算。
 
 **yaya-xspace（编排 + 蒸馏 + 出图）**
+- 分流：`spaces/<13–14 位>` 或裸 ID → yaya-xdl（原路径）；其它 `http(s)` → yaya-vdl；本地文件仍是原来的拷贝。残缺的 Space 链接也留在 xdl，不掉进视频下载器。
+- 视频不传 `--speakers` 时传 `-1` 给 yaya-asr（自动聚类）。Space / 本地不传仍是 12。`--speakers` 的语义仍是确切类数，不是上限。
+- `--use-captions` 把 `captions.vtt` 收成带 `source: "captions"` 的 `audio.labeled.json` 再进同一套蒸馏。无此字段的存量稿仍是 ASR 缓存。字幕稿不能用来跳过 ASR；反过来，已有 ASR 稿时字幕模式拒绝覆盖。
 - 蒸馏：智谱 `glm-5.3-flash`，`thinking` 显式 disabled（glm-5.x 默认开思考会吃光 token）；检查 `finish_reason=="length"`，截断时在笔记顶部打警告横幅；超时/空返回自动重试一次。
 - 提示词契约："蒸馏≠缩写"——砍寒暄/口头语/重复，但金句原话、关键名词、每人核心主张、枚举清单一项不许省。
 - 出图 `card.py`：解析 distilled.md（兼容 `- ` 与 `1. ` 两种列表格式）→ **五种风格 HTML**（`--style` 切换：`swiss` 国际主义【默认】/ `editorial` 杂志风 / `riso` 丝印潮风 / `midnight` 夜读 / `hand` 手绘白板；视觉语言参照 claude-motion-skill 案例预览；swiss 右上角用**红色声波弧**（三道同心弧+源点，纯 CSS radial-gradient）——白底实心红圆会被联想"日之丸"，声波弧既避嫌又正好呼应"把音频变成文字"的主题）→ **Chrome headless 两遍截图**（第一遍 `--dump-dom` 把内容高度写进 `<title>` 量高，第二遍按精确高度 `--screenshot` 出图，避免长图截断/留白）。HTML 中间产物只进 `.audio.asr/`，输出目录只多一张 PNG；找不到 Chrome 时警告跳过，不影响笔记；出图后日志提醒可换风格。
@@ -78,7 +90,7 @@ audio.m4a ───────────────────────�
 
 ### 1.4 数据布局
 
-数据跟着 skill 走（删 skill 目录=删数据；`git pull` 不动未跟踪的 `out/`）：
+数据跟着 skill 走（删 skill 目录=删数据；`git pull` 不动未跟踪的 `out/`）。视频笔记也在 `yaya-xspace/out/` 下，YouTube 的目录名是 11 位视频 ID；单独只下载时落在 `yaya-vdl/out/`。
 
 ```
 skills/yaya-xspace/out/<space-id>/
@@ -160,4 +172,5 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 
 - 说话人分离不标注重叠语音（两人同说归一人）；说话人编号按出场顺序，非真实姓名。
 - 中文 ASR 有同音字错误（"弦外之音"→"悬外之音"），蒸馏层做上下文纠正，但精确搜索建议配合拼音/模糊匹配。
-- 非 Apple Silicon：转写引擎需换 `sherpa-onnx` ASR 或 `faster-whisper`（分离部分本身已全平台）。
+- 非 Apple Silicon：转写引擎需换 `sherpa-onnx` ASR 或 `faster-whisper`（分离部分本身已全平台）。视频链接的默认路径同样停在这一步；`--use-captions` 只在平台有字幕时能绕过转写，而且笔记头会写明。
+- YouTube：登录墙 / 机器人校验要 cookie（`--cookies-from-browser` 或 `--cookies`）。签名要 deno 或 node。不录直播，不拉播放列表。yaya-vdl 不换播放器客户端绕墙。

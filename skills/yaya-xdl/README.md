@@ -13,4 +13,4 @@ bash skills/yaya-xdl/run.sh "<url>" -o /path/to/archive   # 自定义归档目�
 
 - 依赖：`uv`（yt-dlp 用 uvx 临时跑，零安装）。纯标准库实现，系统 python3 即可。
 - 只能下**开了录音、未过留存期（~30 天）**的 Space；私密 Space 需 cookie。
-- 完整流水线（转写+蒸馏）用 [yaya-xspace](../yaya-xspace/)；只转写用 [yaya-asr](../yaya-asr/)。
+- 完整流水线（转写+蒸馏）用 [yaya-xspace](../yaya-xspace/)；只转写用 [yaya-asr](../yaya-asr/)。YouTube 等普通视频的下载用 [yaya-vdl](../yaya-vdl/)，不进本 skill。

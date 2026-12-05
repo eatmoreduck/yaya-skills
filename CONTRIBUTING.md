@@ -24,8 +24,8 @@
 无测试套件，验证靠这组命令（见 AGENTS.md）：
 
 ```bash
-skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xdl/xdl.py skills/yaya-diarize/diarize.py
-bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-diarize/run.sh
+skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xspace/captions.py skills/yaya-xdl/xdl.py skills/yaya-vdl/vdl.py skills/yaya-diarize/diarize.py
+bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-vdl/run.sh && bash -n skills/yaya-diarize/run.sh
 # 端到端：跑一场已有缓存的 Space，缓存命中时只花一次 LLM 调用
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<id>"
 ```

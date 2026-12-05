@@ -24,8 +24,8 @@ Thanks for wanting to contribute to yaya-skills. All the rules of this repo live
 There is no test suite. Verification is this command set (see AGENTS.md):
 
 ```bash
-skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xdl/xdl.py skills/yaya-diarize/diarize.py
-bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-diarize/run.sh
+skills/yaya-asr/.venv/bin/python -m py_compile skills/yaya-asr/scripts/asr.py skills/yaya-xspace/distill.py skills/yaya-xspace/captions.py skills/yaya-xdl/xdl.py skills/yaya-vdl/vdl.py skills/yaya-diarize/diarize.py
+bash -n skills/yaya-asr/run.sh && bash -n skills/yaya-xspace/run.sh && bash -n skills/yaya-xdl/run.sh && bash -n skills/yaya-vdl/run.sh && bash -n skills/yaya-diarize/run.sh
 # End-to-end: run a Space that already has cached data; on a cache hit it costs a single LLM call
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<id>"
 ```

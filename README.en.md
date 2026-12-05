@@ -12,7 +12,7 @@ English | [简体中文](README.md)
 
 > **Wave 1: turn X Space audio into text.** You catch something great while driving or cooking and want to note it down — but your hands are busy. By the time you're free, all that's left is a vague impression, and the replay gets deleted after 30 days anyway. One link turns a two-hour Space into speaker-grouped notes with every quotable line preserved verbatim — **plus a ready-to-post share card**.
 
-**yaya-skills is a toolset that helps writers work faster.** Wave 1 is a **distiller for X Spaces** ([yaya-xspace](skills/yaya-xspace/)): it turns Spaces you had no time to listen to into ready-to-use notes, backed by three atomic skills for download / transcription / speaker separation. Wave 2 is its reverse — **scripts into listenable material** ([yaya-corpus](skills/yaya-corpus/)): turn a draft into audio with bilingual subtitles. More tools for writers will follow. Audio never leaves your machine.
+**yaya-skills is a toolset that helps writers work faster.** Wave 1 is a **distiller for X Spaces** ([yaya-xspace](skills/yaya-xspace/)): it turns Spaces you had no time to listen to into ready-to-use notes, backed by atomic skills for download / transcription / speaker separation. The same command also accepts YouTube and other video links (download is a separate atomic skill; transcription and distillation are not reimplemented). Wave 2 is its reverse — **scripts into listenable material** ([yaya-corpus](skills/yaya-corpus/)): turn a draft into audio with bilingual subtitles. More tools for writers will follow. Audio never leaves your machine.
 
 > Note: the distilled notes are written in Chinese (the pipeline is tuned for Chinese-language Spaces).
 
@@ -21,9 +21,16 @@ English | [简体中文](README.md)
 ```bash
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13-char-id>"
 # → skills/yaya-xspace/out/<id>/distilled.md
+
+# Same command, with a video link
+bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
+# → skills/yaya-xspace/out/<_h0ZHgeujpM>/audio.m4a
+# → skills/yaya-xspace/out/<_h0ZHgeujpM>/distilled.md
 ```
 
 Models download automatically on first run. A two-hour Space takes about 30 minutes — GPU transcription and speaker separation run in parallel.
+
+Video links still use local yaya-asr by default (Apple Silicon / MLX). Official captions are not swapped in just because they exist. For a YouTube sign-in wall or age gate, add `--cookies-from-browser chrome`. Pass `--use-captions` only when you explicitly skip local transcription (no speaker separation; if the platform has no captions, the run falls back to ASR). Audio only, no notes: `bash skills/yaya-vdl/run.sh "<url>"`. A single-speaker talk should pass `--speakers 1` (omit it and a video uses automatic clustering; a Space still defaults to 12).
 
 ## See it on a real session
 
@@ -52,12 +59,12 @@ Four card styles are built in — switch with `--style` (click a name to open th
 
 **Layering rule: upper layers depend on lower ones, one direction only.**
 
-- **Atomic skills know nothing about each other**: `yaya-xdl` only downloads — a Space link in, `audio.m4a` out (download = archive); `yaya-asr` only transcribes — audio in, speaker-labeled text out; `yaya-diarize` only separates — audio in, a "who spoke when" timeline out; `yaya-corpus` only synthesizes — a script in, MP3 + bilingual subtitles out. No business concepts in any of them.
+- **Atomic skills know nothing about each other**: `yaya-xdl` only downloads Spaces — a link in, `audio.m4a` out (download = archive); `yaya-vdl` only downloads ordinary videos — a YouTube-or-similar link in, `audio.m4a` out, and it does not know what a Space is; `yaya-asr` only transcribes — audio in, speaker-labeled text out; `yaya-diarize` only separates — audio in, a "who spoke when" timeline out; `yaya-corpus` only synthesizes — a script in, MP3 + bilingual subtitles out. No business concepts in any of them.
 - **`yaya-asr` is a pipeline inside**: transcription (MLX/GPU) spawns separation ([yaya-diarize](skills/yaya-diarize/), CPU) in a background process the moment it starts. Both run **in parallel** without contending for resources.
 - **`yaya-corpus` is the mirror image of `yaya-asr`**: one turns sound into text, the other turns text into sound. They share no code and each has its own environment — they complement each other conceptually only.
-- **`yaya-xspace` is the orchestrator**: it chains xdl and asr, then adds its own distillation step. Every stage is invoked through the sibling skill's `run.sh` — no duplicated implementation.
+- **`yaya-xspace` is the orchestrator**: a Space link calls xdl, any other video link calls vdl, then both call asr and the same distillation step. Every stage is invoked through the sibling skill's `run.sh` — no duplicated implementation.
 
-The payoff of this split is straightforward: only want the audio archived? Use `yaya-xdl`. Only need speaker turns? `yaya-diarize`. Need a transcript? `yaya-asr`. Want a script turned into audio? `yaya-corpus`. Only the full X Space → notes flow needs `yaya-xspace`.
+The payoff of this split is straightforward: only want a Space archived? Use `yaya-xdl`. Only want a video's audio archived? `yaya-vdl`. Only need speaker turns? `yaya-diarize`. Need a transcript? `yaya-asr`. Want a script turned into audio? `yaya-corpus`. Notes from a Space or a video need `yaya-xspace`.
 
 > 📐 **Implementation details and measured performance** live in [TECHNICAL.md](TECHNICAL.md) (in Chinese): model list, caching, parallel design, per-stage timings (119-minute audio → a 29.3-minute run).
 
@@ -73,12 +80,13 @@ Running locally also means: free, zero logins, no cloud accounts.
 
 | Skill | What it does |
 |---|---|
-| [yaya-xspace](skills/yaya-xspace/) | X Space link → distilled Chinese notes (verbatim quotes / key terms / enumerations fully preserved) |
+| [yaya-xspace](skills/yaya-xspace/) | X Space or video link → distilled Chinese notes (verbatim quotes / key terms / enumerations fully preserved). Video links still use local transcription by default |
 
 **Supporting (atomic skills — the pipeline above is built from these, usable standalone)**
 
 | Skill | What it does |
 |---|---|
+| [yaya-vdl](skills/yaya-vdl/) | YouTube and other video links → audio.m4a (download = archive; not for Spaces) |
 | [yaya-xdl](skills/yaya-xdl/) | X Space link → audio.m4a (download = archive) |
 | [yaya-asr](skills/yaya-asr/) | Any audio/video → speaker-labeled text (transcribe ∥ separate, in parallel) |
 | [yaya-diarize](skills/yaya-diarize/) | Audio → speaker timeline turns.json (who spoke when) |
@@ -88,8 +96,9 @@ Running locally also means: free, zero logins, no cloud accounts.
 
 - ✅ **Wave 1**: X Space → notes + share card (the pipeline above)
 - ✅ **Wave 2**: scripts → listenable material ([yaya-corpus](skills/yaya-corpus/): proofread/translate → MP3 + bilingual subtitles + embedded tags, the mirror of Wave 1)
-- 🔜 **Next**: web-first outputs & self-hosted archiving — each Space becomes an interactive page (click a segment, hear that moment), audio lands in your own storage; the 30-day replay expiry is no longer the end
-- 🔜 **Later**: more tools for writers (transcription/separation/synthesis are atomic — podcasts, videos, voice memos, or drafts from any source can enter the same pipeline)
+- ✅ **Video links**: on-demand videos yt-dlp can fetch (YouTube and others) enter the same `yaya-xspace` command ([yaya-vdl](skills/yaya-vdl/) downloads → yaya-asr transcribes → the existing distillation). Official captions require an explicit `--use-captions`; they do not replace local transcription by default
+- 🔜 **Next**: web-first outputs & self-hosted archiving — each session becomes an interactive page (click a segment, hear that moment), audio lands in your own storage; the 30-day replay expiry is no longer the end
+- 🔜 **Later**: more tools for writers (transcription, separation, and synthesis stay atomic — a new source plugs into the orchestrator)
 
 ## Models (auto-downloaded on first run, nothing to prepare)
 
@@ -108,14 +117,14 @@ Running locally also means: free, zero logins, no cloud accounts.
 **Data follows the skill**: outputs, audio archives and caches all live under the skill's own `out/` — deleting the skill folder deletes the data, and `git pull` updates leave it untouched (`out/` is gitignored).
 
 ```
-skills/yaya-xspace/out/<space-id>/   ← one directory per Space, everything inside
+skills/yaya-xspace/out/<id>/        ← one directory per session (a Space id, or a YouTube 11-character video id)
 ├── audio.m4a                        audio archive (kept by default — download = archive)
 ├── distilled.md                     ★ the distilled notes
 ├── audio.labeled.json / audio.dialog.txt / …   transcript artifacts
 └── .audio.asr/                      intermediate caches (deleting only costs recompute time)
 ```
 
-- Deleting one Space = deleting one directory. Don't want the audio kept? Add `--no-keep-audio`.
+- Deleting one session = deleting one directory. Don't want the audio kept? Add `--no-keep-audio`.
 - ⚠️ `out/` is your private data (notes + audio) and is listed in `.gitignore` — it will never be committed. (`demo/` is a hand-picked public sample, unrelated to `out/`.)
 
 ## Install
@@ -132,7 +141,7 @@ npx skills add eatmoreduck/yaya-skills
 
 # Option 3: manual (project-level)
 # Copy or symlink the skills/<name>/ directories you need into <project>/.agents/skills/
-# ⚠️ yaya-xspace depends on yaya-xdl and yaya-asr; yaya-asr depends on yaya-diarize — copying one alone breaks it
+# ⚠️ yaya-xspace depends on yaya-xdl (Spaces) or yaya-vdl (other videos), plus yaya-asr; yaya-asr depends on yaya-diarize — copying one alone breaks it
 ```
 
 ## Design principles
@@ -156,6 +165,8 @@ yaya-skills/
 │   │   ├── run.sh
 │   │   ├── scripts/asr.py
 │   │   └── models/          separation models (gitignored, auto-downloaded)
+│   ├── yaya-vdl/            atomic (no deps)
+│   │   └── SKILL.md / README.md / run.sh / vdl.py
 │   ├── yaya-xdl/            atomic (no deps)
 │   │   └── SKILL.md / README.md / run.sh / xdl.py
 │   ├── yaya-diarize/        atomic (no deps)
@@ -166,7 +177,7 @@ yaya-skills/
 │   │   ├── run.sh
 │   │   ├── scripts/         extract / decrypt / synthesize / subtitles / tags
 │   │   └── models/kokoro/   TTS model (gitignored, auto-downloaded)
-│   └── yaya-xspace/         scenario orchestrator (depends on yaya-xdl + yaya-asr)
+│   └── yaya-xspace/         scenario orchestrator (Space→yaya-xdl, video→yaya-vdl, transcript→yaya-asr)
 │       ├── SKILL.md
 │       ├── README.md
 │       ├── run.sh

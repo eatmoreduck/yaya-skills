@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 import card    # 同目录：esc / parse_distilled
@@ -126,8 +127,8 @@ def _ensure_worker() -> str:
 def _entry(outdir: Path, audio_url: str, ctype: str = "auto") -> dict:
     """单场 manifest 条目（资产库的"表结构"）+ 生成收听页 HTML。
 
-    type 是来源类型位：space / interview / youtube / audio——
-    现在只有 Space，字段先立好，以后 YouTube 拆解、视频访谈直接归档不迁移。"""
+    type 是来源类型位：space / interview / youtube / audio。
+    auto：Space 链接 → space，YouTube 主机名 → youtube，其余 → audio。"""
     meta = {}
     mj = outdir / "meta.json"
     if mj.exists():
@@ -135,7 +136,16 @@ def _entry(outdir: Path, audio_url: str, ctype: str = "auto") -> dict:
     dist = card.parse_distilled((outdir / "distilled.md").read_text(encoding="utf-8"))
     if ctype == "auto":
         u = meta.get("url") or ""
-        ctype = "space" if ("x.com/i/spaces" in u or "twitter.com/i/spaces" in u) else "audio"
+        if "x.com/i/spaces" in u or "twitter.com/i/spaces" in u:
+            ctype = "space"
+        else:
+            host = (urllib.parse.urlsplit(u).hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            ctype = "youtube" if host in {
+                "youtube.com", "m.youtube.com", "music.youtube.com",
+                "youtube-nocookie.com", "youtu.be",
+            } else "audio"
     duration_sec, chars = 0, 0
     lj = outdir / "audio.labeled.json"
     if lj.exists():

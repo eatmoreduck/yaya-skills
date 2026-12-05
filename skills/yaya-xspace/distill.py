@@ -2,12 +2,13 @@
 """
 yaya-xspace —— X (Twitter) Space → 干货笔记
 
-把 Space 链接变成"保留全部精华"的中文干货笔记。本 skill 是**编排层**：
-下载交给兄弟 skill yaya-xdl，转写与说话人分离交给 yaya-asr，
-自己只做两者之间的串联 + LLM 蒸馏。
+把一场对谈变成"保留全部精华"的中文干货笔记。本 skill 是**编排层**：
+Space 下载交给 yaya-xdl，其它视频链接交给 yaya-vdl，转写与说话人分离交给 yaya-asr，
+自己只做串联 + LLM 蒸馏。Space 链接的路径不改。
 
 用法:
     python3 distill.py "https://x.com/i/spaces/<id>"
+    python3 distill.py "https://www.youtube.com/watch?v=<id>"
     python3 distill.py "/path/to/space.m4a"        # 本地音频
     python3 distill.py <url> --speakers 12 --roster "浩哥,Tim,少白"
 """
@@ -28,8 +29,10 @@ SKILL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SKILL_DIR.parent                        # skills/
 ASR_DIR = REPO_ROOT / "yaya-asr"                    # 兄弟 skill：转写
 ASR_RUN = ASR_DIR / "run.sh"
-XDL_DIR = REPO_ROOT / "yaya-xdl"                    # 兄弟 skill：下载
+XDL_DIR = REPO_ROOT / "yaya-xdl"                    # 兄弟 skill：Space 下载
 XDL_RUN = XDL_DIR / "run.sh"
+VDL_DIR = REPO_ROOT / "yaya-vdl"                    # 兄弟 skill：普通视频下载
+VDL_RUN = VDL_DIR / "run.sh"
 
 
 OUT_ROOT = SKILL_DIR / "out"    # 产物根目录：就在 skill 自己目录下。数据跟 skill 走——
@@ -78,20 +81,147 @@ def _load_meta(outdir: Path) -> dict:
     return {"title": "", "duration": "", "is_live": ""}
 
 
-def ensure_deps_ready() -> None:
-    """检查两个兄弟 skill 是否就位。"""
+def ensure_deps_ready(need_xdl: bool = True) -> None:
+    """检查兄弟 skill 是否就位。
+
+    Space 和本地音频沿用原来的检查（要 yaya-xdl）。视频链接不下载 Space，
+    不要求 yaya-xdl 在场。
+    """
     if not ASR_RUN.exists():
         sys.exit(
             f"❌ 找不到 yaya-asr（本 skill 依赖它做转写）\n"
             f"   期望路径: {ASR_RUN}\n"
             f"   请确认 yaya-asr 与 yaya-xspace 在同一仓库的 skills/ 下。")
-    if not XDL_RUN.exists():
+    if need_xdl and not XDL_RUN.exists():
         sys.exit(
             f"❌ 找不到 yaya-xdl（本 skill 依赖它下载 Space 音频）\n"
             f"   期望路径: {XDL_RUN}\n"
             f"   请确认 yaya-xdl 与 yaya-xspace 在同一仓库的 skills/ 下。")
     if not (ASR_DIR / ".venv").exists():
         log("yaya-asr 尚未初始化，首次运行会自动建环境（约 1-2 分钟）…")
+
+
+def _ensure_vdl() -> None:
+    if not VDL_RUN.exists():
+        sys.exit(
+            f"❌ 找不到 yaya-vdl（视频链接的下载交给它，不进 yaya-xdl）\n"
+            f"   期望路径: {VDL_RUN}\n"
+            f"   请确认 yaya-vdl 与 yaya-xspace 在同一仓库的 skills/ 下。")
+
+
+def is_space_src(arg: str) -> bool:
+    """与 yaya-xdl / yaya-vdl 同一条 Space 判断。残缺 Space 链接也留在 Space 路径上。"""
+    s = arg.strip()
+    if re.fullmatch(r"[0-9a-zA-Z]{13,14}", s):
+        return True
+    if re.search(r"spaces/[0-9a-zA-Z]{13,14}", s):
+        return True
+    if re.search(r"(?:x|twitter)\.com/i/spaces(?:/|$|\?)", s, re.I):
+        return True
+    return False
+
+
+def classify_src(arg: str) -> str:
+    """local | video | space | missing。
+
+    http(s) 且不是 Space → video（交给 yaya-vdl）。
+    其余非本地输入仍走 Space 路径，包括 13/14 位 ID 和以前会交给 yaya-xdl 的字符串。
+    """
+    is_http = arg.lower().startswith(("http://", "https://"))
+    looks_like_path = (not is_http) and (
+        arg.startswith(("/", "./", "~", "../"))
+        or Path(arg).suffix.lower() in (VIDEO_EXT | AUDIO_EXT))
+    local = (not is_http) and Path(arg).expanduser().is_file()
+    if looks_like_path and not local:
+        return "missing"
+    if local:
+        return "local"
+    if is_http and not is_space_src(arg):
+        return "video"
+    return "space"
+
+
+def _video_key(url: str) -> str:
+    """归档目录名由 yaya-vdl 决定（--print-key，不下载）。"""
+    _ensure_vdl()
+    p = subprocess.run([str(VDL_RUN), url, "--print-key"], capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr or "")
+        sys.exit(p.returncode or 1)
+    key = (p.stdout or "").strip().splitlines()[-1].strip()
+    if not key or key in {".", ".."} or "/" in key or "\\" in key:
+        sys.exit(f"❌ yaya-vdl 返回的归档目录名不可用：{key!r}")
+    return key
+
+
+def download_via_vdl(url: str, outdir: Path, *, captions: bool,
+                     cookies_browser: str, cookies_file: str) -> Path:
+    """调 yaya-vdl 把视频音频下到 outdir。完整后才有 audio.m4a。"""
+    _ensure_vdl()
+    cmd = [str(VDL_RUN), url, "-o", str(outdir)]
+    if captions:
+        cmd.append("--captions")
+    if cookies_browser:
+        cmd += ["--cookies-from-browser", cookies_browser]
+    if cookies_file:
+        cmd += ["--cookies", cookies_file]
+    log("调用 yaya-vdl 下载音频…")
+    p = subprocess.run(cmd, text=True)
+    if p.returncode != 0:
+        # vdl 已经把原因打在终端上（登录墙、直播、缺 ffmpeg）。这里退出即可，不要再甩一层 traceback。
+        sys.exit(p.returncode or 1)
+    audio = outdir / "audio.m4a"
+    if not audio.exists():
+        raise RuntimeError("yaya-vdl 未产出 audio.m4a")
+    return audio
+
+
+def _labeled_source(path: Path) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return ""
+    if isinstance(data, dict):
+        return str(data.get("source") or "")
+    return ""
+
+
+def _segments_from_captions(outdir: Path) -> tuple[list[dict], str, str, str] | None:
+    """官方字幕 → 段落。没有可用字幕时返回 None（调用方再走 yaya-asr）。
+
+    已有 yaya-asr 的 labeled.json 时直接退出，不覆盖那份转写。
+    返回 (segments, voice_roster, lang, kind)。
+    """
+    labeled = outdir / "audio.labeled.json"
+    if (labeled.exists() and labeled.stat().st_size > 0
+            and _labeled_source(labeled) != "captions"):
+        sys.exit(
+            "❌ 已有 yaya-asr 的转写 audio.labeled.json，--use-captions 不会覆盖它。\n"
+            "   要改用官方字幕，先把该文件挪走再跑。不加这个参数，走的就是本地转写。")
+    if labeled.exists() and _labeled_source(labeled) == "captions":
+        try:
+            data = json.loads(labeled.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        segs = data.get("segments") or []
+        if segs:
+            log("官方字幕稿已存在，跳过解析")
+            return (segs, str(data.get("voice_roster") or ""),
+                    str(data.get("caption_lang") or ""),
+                    str(data.get("caption_kind") or ""))
+    vtt = outdir / "captions.vtt"
+    if not vtt.exists() or vtt.stat().st_size == 0:
+        return None
+    import captions as cap
+    segs, roster = cap.build_from_vtt(vtt.read_text(encoding="utf-8"))
+    if not segs:
+        return None
+    meta = _load_meta(outdir)
+    lang = str(meta.get("caption_lang") or "")
+    kind = str(meta.get("caption_kind") or "")
+    cap.write_transcript(outdir, segs, lang, kind, roster)
+    log(f"已把官方字幕收成 {len(segs)} 段（无说话人分离）")
+    return segs, roster, lang, kind
 
 
 # ══════════════════════════════════════════════════════════════
@@ -101,9 +231,12 @@ def run_asr(audio: Path, outdir: Path, speakers: int,
             no_crosscheck: bool) -> list[dict]:
     """调 yaya-asr 转写 → 返回 labeled segments [{speaker, start, text}]。"""
     labeled = outdir / f"{audio.stem}.labeled.json"
-    if labeled.exists() and labeled.stat().st_size > 0:
+    # 无 source 字段的存量稿（Space）仍视为 ASR 缓存。source=captions 是字幕捷径，不能拿来跳过转写。
+    if labeled.exists() and labeled.stat().st_size > 0 and _labeled_source(labeled) != "captions":
         log("yaya-asr 结果已存在，跳过转写")
     else:
+        if labeled.exists() and _labeled_source(labeled) == "captions":
+            log("已有官方字幕稿。本次走 yaya-asr，将覆盖 audio.labeled.json")
         cmd = [str(ASR_RUN), str(audio), "-o", str(outdir),
                "--speakers", str(speakers)]
         if no_crosscheck:
@@ -481,13 +614,24 @@ def slugify(s: str, n: int = 40) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="yaya-xspace：X Space → 干货笔记（依赖 yaya-asr）")
-    ap.add_argument("src", help="Space 链接 / 13 位 ID / 本地音频文件")
+        description="yaya-xspace：X Space 或视频链接 → 干货笔记（依赖 yaya-asr）")
+    ap.add_argument("src", help="Space 链接 / 13 位 ID / YouTube 等视频链接 / 本地音频文件")
     ap.add_argument("--llm-model", default=DEFAULT_MODEL, help=f"蒸馏模型（默认 {DEFAULT_MODEL}）")
-    ap.add_argument("--speakers", type=int, default=12,
+    ap.add_argument("--speakers", type=int, default=None,
                     help="强制聚类的说话人类数——注意是确切类数，不是上限："
                          "人多的话上填实际活跃人数（如 11 人场给 12）；"
-                         "人少的录音务必填真实人数；-1=按阈值自动聚类。默认 12")
+                         "人少的录音务必填真实人数；-1=按阈值自动聚类。"
+                         "不传时：Space 和本地音频默认 12；视频链接默认 -1"
+                         "（长视频可能过分割，单口请传 1，对谈请传 2）")
+    ap.add_argument("--use-captions", action="store_true",
+                    help="仅视频链接：有官方字幕就用字幕蒸馏并跳过 yaya-asr。"
+                         "没有字幕则退回本地转写，并在日志里说明。"
+                         "默认不用字幕——平台有字幕也走本地 ASR。字幕没有说话人分离。")
+    ap.add_argument("--cookies-from-browser", default="",
+                    help="仅视频下载：把浏览器 cookie 交给 yt-dlp（chrome / firefox / safari 等），"
+                         "用于登录墙和年龄限制。不作用于 Space。")
+    ap.add_argument("--cookies", default="",
+                    help="仅视频下载：Netscape cookie 文件。不作用于 Space。")
     ap.add_argument("--roster", default="", help="参与者名单，辅助 LLM 识别说话人")
     ap.add_argument("--no-crosscheck", action="store_true", help="跳过双参数交叉校验（省一半时间）")
     ap.add_argument("--keep-audio", action="store_true",
@@ -525,15 +669,27 @@ def main() -> int:
     if args.all_styles and not args.card_only:
         sys.exit("❌ --all-styles 仅配合 --card-only 使用（完整流程一次只出一版，正式产物固定叫 distilled.png）")
 
-    ensure_deps_ready()
-
     arg = args.src.strip()
-    looks_like_path = arg.startswith(("/", "./", "~", "../")) or \
-        Path(arg).suffix.lower() in (VIDEO_EXT | AUDIO_EXT)
-    local = (not arg.startswith(("http://", "https://"))) and Path(arg).expanduser().is_file()
-    if looks_like_path and not local:
+    kind = classify_src(arg)
+    if kind == "missing":
+        ensure_deps_ready()
         sys.stderr.write(f"错误：看起来是本地文件路径，但文件不存在：{arg}\n")
         return 2
+    if kind == "video":
+        ensure_deps_ready(need_xdl=False)
+        _ensure_vdl()
+    else:
+        ensure_deps_ready()
+    if kind != "video":
+        if args.use_captions:
+            log("⚠️ --use-captions 只对视频链接生效，本次忽略")
+        if args.cookies or args.cookies_from_browser:
+            log("⚠️ --cookies / --cookies-from-browser 只对视频链接生效，本次忽略。"
+                "私密 Space 仍按 yaya-xdl 的说明手动加 cookie。")
+
+    local = kind == "local"
+    # 不传 --speakers 时：Space / 本地仍是 12；视频用 -1。显式传入的值原样交给 yaya-asr。
+    speakers = args.speakers if args.speakers is not None else (-1 if kind == "video" else 12)
 
     # 决定工作目录（就在 skill 自己的 out/ 下）
     out_root = OUT_ROOT
@@ -541,6 +697,10 @@ def main() -> int:
         src = Path(arg).expanduser().resolve()
         meta = {"title": src.stem, "duration": "", "is_live": ""}
         outdir = out_root / slugify(src.stem)
+    elif kind == "video":
+        url = arg
+        meta = {}
+        outdir = out_root / _video_key(url)
     else:
         url = arg
         if re.fullmatch(r"[0-9a-zA-Z]{13,14}", url):
@@ -680,32 +840,68 @@ def main() -> int:
             page.build(outdir)
         return 0
 
-    # 1) 取音频
+    # 1) 取音频。Space 仍只调 yaya-xdl；其它 http(s) 调 yaya-vdl。
     if local:
         dest = outdir / src.name
         if not dest.exists() or dest.stat().st_size != src.stat().st_size:
             shutil.copy2(src, dest)
         audio = dest
+    elif kind == "video":
+        audio = download_via_vdl(
+            url, outdir, captions=args.use_captions,
+            cookies_browser=args.cookies_from_browser, cookies_file=args.cookies)
+        meta = _load_meta(outdir)
     else:
         audio = download_via_xdl(url, outdir)
         meta = _load_meta(outdir)  # 重新读：meta.json 刚由 xdl 写入（首跑时上面那次读不到）
 
-    # Space 日期（资产库排序/展示用）：优先 yt-dlp 探测的开播时间戳（本地时区）——
-    # 补传旧场时归档当天 ≠ 办场当天，探测不到才退回归档当天兜底；重跑不覆盖
+    # 日期（资产库排序/展示用）。Space：优先开播时间戳，探测不到才用归档当天。
+    # 视频：有 upload_date 就用上传日。重跑不覆盖已写下的 recorded_at。
+    wrote_date = False
+    if kind == "video" and not meta.get("recorded_at"):
+        ud = str(meta.get("upload_date") or "")
+        if re.fullmatch(r"\d{8}", ud):
+            meta["recorded_at"] = f"{ud[:4]}-{ud[4:6]}-{ud[6:8]}"
+            wrote_date = True
     if not meta.get("recorded_at"):
         try:
             meta["recorded_at"] = time.strftime(
                 "%Y-%m-%d", time.localtime(int(meta["started_at"])))
         except (KeyError, TypeError, ValueError):
             meta["recorded_at"] = time.strftime("%Y-%m-%d")
+        wrote_date = True
+    if wrote_date:
         try:
             (outdir / "meta.json").write_text(
                 json.dumps(meta, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         except OSError as e:
             log(f"⚠️ recorded_at 写入失败（不影响流水线）：{e}")
 
-    # 2) 转写（交给 yaya-asr）
-    segs = run_asr(audio, outdir, args.speakers, args.no_crosscheck)
+    # 2) 转写。默认永远走 yaya-asr；--use-captions 才允许用官方字幕，且缺字幕就退回。
+    from_captions = False
+    voice_roster = ""
+    cap_lang = ""
+    cap_kind = ""
+
+    def transcribe() -> list[dict]:
+        if kind == "video" and args.speakers is None:
+            log("未指定 --speakers：视频按 -1 自动聚类"
+                "（长视频可能过分割；单口传 --speakers 1，对谈传 2）。"
+                "Space 不传 --speakers 时仍是 12。")
+        return run_asr(audio, outdir, speakers, args.no_crosscheck)
+
+    if kind == "video" and args.use_captions:
+        got = _segments_from_captions(outdir)
+        if got is None:
+            log("⚠️ 没有可用的官方字幕，改走 yaya-asr。"
+                "这不是默认路径：你加了 --use-captions，但平台没给可用字幕。")
+            segs = transcribe()
+        else:
+            segs, voice_roster, cap_lang, cap_kind = got
+            from_captions = True
+            log("使用官方字幕，跳过 yaya-asr（无说话人分离）。要本地转写请去掉 --use-captions。")
+    else:
+        segs = transcribe()
 
     if args.transcript_only:
         log(f"仅转写模式。对话稿见 {outdir}/{audio.stem}.dialog.txt")
@@ -713,18 +909,29 @@ def main() -> int:
 
     # 3) 蒸馏
     labeled = render(segs, with_time=True)
+    roster = args.roster
+    if voice_roster:
+        extra = f"字幕声部（来自字幕标签，不是说话人分离）：{voice_roster}"
+        roster = f"{roster}；{extra}" if roster else extra
     distilled, truncated = llm_distill(labeled, args.llm_model,
-                                       meta.get("title", ""), args.roster)
+                                       meta.get("title", ""), roster)
     distilled = _normalize_speaker_headers(distilled)
 
     md = outdir / "distilled.md"
     n_spk = len({s["speaker"] for s in segs})
     banner = ("⚠️ **[截断警告]** 本次蒸馏触及 max_tokens 上限被截断，以下内容不完整，请分段重蒸馏。\n\n"
               if truncated else "")
+    if from_captions:
+        kind_zh = {"manual": "人工", "auto": "自动生成",
+                   "auto-translated": "自动翻译"}.get(cap_kind, cap_kind or "未知")
+        origin = (f"> 文稿来源: 平台字幕（{cap_lang or '语种未知'}，{kind_zh}），"
+                  f"未走 yaya-asr，无说话人分离\n")
+    else:
+        origin = "> 转写由 yaya-asr 提供\n"
     header = (f"# {meta.get('title') or outdir.name}\n\n"
               f"> 来源: {arg}\n"
               f"> 说话人: {n_spk} | 段落: {len(segs)} | 蒸馏模型: {args.llm_model}\n"
-              f"> 转写由 yaya-asr 提供\n\n{banner}---\n\n")
+              f"{origin}\n{banner}---\n\n")
     md.write_text(header + distilled, encoding="utf-8")
     log("=" * 60)
     log(f"完成！{md}")
