@@ -12,16 +12,23 @@
 
 > **首期主打：X Space 录音转文字。** 开车、做饭时听到一段好内容，想记，手上忙着记不了；等忙完只剩个模糊印象，回放 30 天后还被平台直接删掉。一条链接，把一场两小时的 Space 变成按说话人分组、金句原话全保留的中文干货笔记，**外加一张可直接发出去的分享图**。
 
-**yaya-skills 是一套帮助写作者提高效率的工具集合**。第一期是 **X Space 蒸馏提纯器**（[yaya-xspace](skills/yaya-xspace/)）：把没时间听、或忘了听的 Space 提纯成能直接用的干货笔记，背后由下载 / 转写 / 分离三个原子 skill 支撑；第二期是它的反方向 **文字稿 → 可听语料**（[yaya-corpus](skills/yaya-corpus/)）：把稿子做成能听的音频和双语字幕。后续会增加更多为写作者提效的工具。音频全程不出本机。
+**yaya-skills 是一套帮助写作者提高效率的工具集合**。第一期是 **X Space 蒸馏提纯器**（[yaya-xspace](skills/yaya-xspace/)）：把没时间听、或忘了听的 Space 提纯成能直接用的干货笔记，背后由下载 / 转写 / 分离几个原子 skill 支撑；同一条命令也接受 YouTube 等视频链接（下载是另一个原子 skill，转写和蒸馏不另写一套）。第二期是它的反方向 **文字稿 → 可听语料**（[yaya-corpus](skills/yaya-corpus/)）：把稿子做成能听的音频和双语字幕。后续会增加更多为写作者提效的工具。音频全程不出本机。
 
 ## 快速开始（主打场景）
 
 ```bash
 bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 # → skills/yaya-xspace/out/<id>/distilled.md
+
+# 同一条命令，换成视频链接
+bash skills/yaya-xspace/run.sh "https://www.youtube.com/watch?v=_h0ZHgeujpM"
+# → skills/yaya-xspace/out/<_h0ZHgeujpM>/audio.m4a
+# → skills/yaya-xspace/out/<_h0ZHgeujpM>/distilled.md
 ```
 
 首次运行自动下载模型；两小时的场约 30 分钟出稿（GPU 转写与说话人分离并行跑）。
+
+视频默认仍用本机 yaya-asr 转写（Apple Silicon / MLX），平台有字幕也不会偷偷换掉。YouTube 登录墙或年龄限制加 `--cookies-from-browser chrome`。只有明确不跑转写时才加 `--use-captions`（无说话人分离；没有字幕就退回 ASR）。只存音频、不蒸馏：`bash skills/yaya-vdl/run.sh "<url>"`。单口演讲请加 `--speakers 1`（不写时视频按自动聚类；Space 不写仍是 12）。
 
 ## 看个真实效果（Demo）
 
@@ -50,12 +57,12 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 
 **分层原则：上层依赖下层，依赖单向。**
 
-- **原子能力互不依赖**：`yaya-xdl` 只管下载——Space 链接进，audio.m4a 出（下载即归档）；`yaya-asr` 只管转写——音频进，带说话人的文字出；`yaya-diarize` 只管分离——音频进，"谁在何时说话"的时间线出；`yaya-corpus` 只管合成——文字稿进，MP3 + 双语字幕出。都不带业务概念。
+- **原子能力互不依赖**：`yaya-xdl` 只管下载 Space——链接进，audio.m4a 出（下载即归档）；`yaya-vdl` 只管下载普通视频——YouTube 等链接进，audio.m4a 出，不认识 Space；`yaya-asr` 只管转写——音频进，带说话人的文字出；`yaya-diarize` 只管分离——音频进，"谁在何时说话"的时间线出；`yaya-corpus` 只管合成——文字稿进，MP3 + 双语字幕出。都不带业务概念。
 - **`yaya-asr` 内部是流水线**：转写（MLX/GPU）一开始就后台拉起分离（yaya-diarize，CPU），两者**并行执行**，互不争抢。
 - **`yaya-corpus` 是 `yaya-asr` 的反向镜像**：一个把声音变文字，一个把文字变声音。两者代码零依赖、各有独立环境，只是概念上互补。
-- **`yaya-xspace` 是场景编排**：把 xdl 和 asr 串起来，再加自己的蒸馏，产出干货笔记。每个环节只通过兄弟 skill 的 `run.sh` 调用，不重复实现。
+- **`yaya-xspace` 是场景编排**：Space 链接调 xdl，其它视频链接调 vdl，然后都调 asr，再加自己的蒸馏。每个环节只通过兄弟 skill 的 `run.sh` 调用，不重复实现。
 
-这样拆的好处很直接：只想存音频的用 `yaya-xdl`；只想分说话人的用 `yaya-diarize`；要文字稿的用 `yaya-asr`；要把稿子做成音频的用 `yaya-corpus`；只有 X Space 一条龙才需要 `yaya-xspace`。
+这样拆的好处很直接：只想存 Space 音频的用 `yaya-xdl`；只想存视频音频的用 `yaya-vdl`；只想分说话人的用 `yaya-diarize`；要文字稿的用 `yaya-asr`；要把稿子做成音频的用 `yaya-corpus`；要干货笔记（Space 或视频）用 `yaya-xspace`。
 
 > 📐 **内部实现与性能实测**见 [TECHNICAL.md](TECHNICAL.md)：模型清单、缓存机制、并行设计、每阶段耗时（119 分钟音频 → 29.3 分钟出稿）。
 
@@ -71,12 +78,13 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 
 | Skill | 说明 |
 |---|---|
-| [yaya-xspace](skills/yaya-xspace/) | X Space 链接 → 中文干货笔记（金句原话 / 关键名词 / 枚举清单全保留） |
+| [yaya-xspace](skills/yaya-xspace/) | X Space 或视频链接 → 中文干货笔记（金句原话 / 关键名词 / 枚举清单全保留）。视频默认仍走本地转写 |
 
 **支撑（原子 skill，组成上面的流水线，也可单独用）**
 
 | Skill | 说明 |
 |---|---|
+| [yaya-vdl](skills/yaya-vdl/) | YouTube 等视频链接 → audio.m4a（下载即归档；不处理 Space） |
 | [yaya-xdl](skills/yaya-xdl/) | X Space 链接 → audio.m4a（下载即归档） |
 | [yaya-asr](skills/yaya-asr/) | 任意音频/视频 → 带说话人的文字（转写∥分离自动并行） |
 | [yaya-diarize](skills/yaya-diarize/) | 音频 → 说话人时间线 turns.json（谁在何时说话） |
@@ -86,8 +94,9 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 
 - ✅ **第一波**：X Space → 干货笔记 + 分享图（上面这条流水线）
 - ✅ **第二波**：文字稿 → 可听语料（[yaya-corpus](skills/yaya-corpus/)：校对/翻译 → MP3 + 双语字幕 + 内嵌标签，与第一波互为镜像）
+- ✅ **视频链接**：YouTube 等 yt-dlp 能下的点播，走同一条 `yaya-xspace`（[yaya-vdl](skills/yaya-vdl/) 下载 → yaya-asr 转写 → 原蒸馏）。官方字幕要显式 `--use-captions`，默认不拿来替换本地转写
 - 🔜 **下一波**：产出网页化与自托管归档——蒸馏稿变可交互页面（点哪段听哪段），音频进自己的云端，X 回放 30 天删除不再是终点
-- 🔜 **后续**：更多帮写作者提效的工具（转写/分离/合成都是原子能力，任意渠道的播客、视频、语音、文稿都能进这条流水线）
+- 🔜 **后续**：更多帮写作者提效的工具（转写、分离、合成都是原子能力，新的来源接到编排层即可）
 
 ## 模型（首次运行自动下载，无需手动准备）
 
@@ -106,7 +115,7 @@ bash skills/yaya-xspace/run.sh "https://x.com/i/spaces/<13位ID>"
 **数据跟着 skill 走**：产物、音频归档、缓存全部落在 skill 自己的 `out/` 里，删 skill 目录 = 删数据，`git pull` 更新也不影响（out/ 已 gitignore）。
 
 ```
-skills/yaya-xspace/out/<space-id>/   ← 一场 Space 一个目录，一切都在里面
+skills/yaya-xspace/out/<id>/        ← 一场一个目录（Space ID，或 YouTube 的 11 位视频 ID）
 ├── audio.m4a                        音频归档（默认保留——下载即归档）
 ├── distilled.md                     ★ 干货笔记
 ├── distilled.html                   ★ 收听页：蒸馏栏 + 逐字稿时间流，点哪段听哪段
@@ -131,7 +140,7 @@ npx skills add eatmoreduck/yaya-skills
 
 # 方式三：手动（项目级）
 # 把需要的 skills/<name>/ 目录复制或软链到 <项目>/.agents/skills/
-# ⚠️ yaya-xspace 依赖 yaya-xdl 和 yaya-asr；yaya-asr 依赖 yaya-diarize——单独复制会失效
+# ⚠️ yaya-xspace 依赖 yaya-xdl（Space）或 yaya-vdl（其它视频）以及 yaya-asr；yaya-asr 依赖 yaya-diarize——单独复制会失效
 ```
 
 ## 设计原则
@@ -155,6 +164,8 @@ yaya-skills/
 │   │   ├── run.sh
 │   │   ├── scripts/asr.py
 │   │   └── models/          分离模型（gitignore，首次运行自动下）
+│   ├── yaya-vdl/            原子能力（无依赖）
+│   │   └── SKILL.md / README.md / run.sh / vdl.py
 │   ├── yaya-xdl/            原子能力（无依赖）
 │   │   └── SKILL.md / README.md / run.sh / xdl.py
 │   ├── yaya-diarize/        原子能力（无依赖）
@@ -165,7 +176,7 @@ yaya-skills/
 │   │   ├── run.sh
 │   │   ├── scripts/         取文本 / 解密 / 合成 / 字幕 / 标签
 │   │   └── models/kokoro/   TTS 模型（gitignore，首次运行自动下）
-│   └── yaya-xspace/         场景编排（依赖 yaya-xdl + yaya-asr）
+│   └── yaya-xspace/         场景编排（Space→yaya-xdl，视频→yaya-vdl，转写→yaya-asr）
 │       ├── SKILL.md
 │       ├── README.md
 │       ├── run.sh

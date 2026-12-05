@@ -26,7 +26,7 @@ metadata:
 - 用户问"**谁说了什么**"（需要说话人区分）
 - 用户说"转写""录音转文字""会议纪要""做字幕"
 
-**不适用**：想从 X Space 链接直接拿干货笔记 → 用 `yaya-xspace`（它会调用本 skill）；实时录音转写（本工具处理已录好的文件）。
+**不适用**：想从 X Space 或 YouTube 等视频链接直接拿干货笔记 → 用 `yaya-xspace`（它会下载，再调用本 skill）；实时录音转写（本工具处理已录好的文件）。
 
 ## 快速开始
 
@@ -73,7 +73,7 @@ bash {baseDir}/run.sh "/path/to/talk.wav" -o ./output
 
 ## 上游与下游
 
-- **被谁调用**：`yaya-xspace`（编排：下载 → 调本 skill → 蒸馏）
+- **被谁调用**：`yaya-xspace`（编排：Space 用 yaya-xdl 下载、其它视频用 yaya-vdl 下载 → 调本 skill 转写 → 蒸馏）。视频链接的默认路径就是本 skill；官方字幕是 xspace 上的 `--use-captions`，不会绕过这里变成默认。
 - **依赖**：`yaya-diarize`（说话人分离，转写时以后台进程并行调用，共享 venv 与模型）
 - **不依赖任何下载/业务 skill**（单向依赖：上层依赖下层）
 

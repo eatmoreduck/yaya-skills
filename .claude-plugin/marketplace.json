@@ -5,19 +5,20 @@
     "url": "https://github.com/eatmoreduck"
   },
   "metadata": {
-    "description": "Lightweight skills for turning content around: local speech-to-text, X Spaces to distilled notes, and drafts to listenable audio.",
+    "description": "Lightweight skills for turning content around: local speech-to-text, X Spaces and video links to distilled notes, and drafts to listenable audio.",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "yaya-skills",
-      "description": "Content pipeline: local speech-to-text, X Space distillation, and text-to-audio corpus generation.",
+      "description": "Content pipeline: local speech-to-text, X Space and video-link distillation, and text-to-audio corpus generation.",
       "source": "./",
       "strict": false,
       "skills": [
         "./skills/yaya-asr",
         "./skills/yaya-corpus",
         "./skills/yaya-diarize",
+        "./skills/yaya-vdl",
         "./skills/yaya-xdl",
         "./skills/yaya-xspace"
       ]

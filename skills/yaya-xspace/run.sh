@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # yaya-xspace —— X Space → 干货笔记（依赖同仓库的 yaya-asr）
-# 用法: ./run.sh "<Space链接或本地音频>" [--speakers 12] [--roster "..."]
+# 用法: ./run.sh "<Space链接 / 视频链接 / 本地音频>" [--speakers 12] [--roster "..."]
 set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ $# -lt 1 ]; then
-  echo "用法: $0 \"<Space 链接 / 13位ID / 本地音频>\" [--speakers N] [--roster \"...\"]" >&2
+  echo "用法: $0 \"<Space 链接 / 13位ID / YouTube 等视频链接 / 本地音频>\" [--speakers N] [--roster \"...\"]" >&2
   exit 1
 fi
 
