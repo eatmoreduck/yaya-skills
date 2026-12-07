@@ -1,7 +1,7 @@
 ---
 name: yaya-xspace
 description: Turns an X (Twitter) Space or a video URL (YouTube and other links yt-dlp can download) into a distilled Chinese notes file. Space downloads go through yaya-xdl; other video links go through yaya-vdl; transcription is always yaya-asr unless the user explicitly passes --use-captions. Distills while keeping every quote, keyword and enumeration intact. Use when the user shares an x.com/i/spaces link, a YouTube/youtu.be (or similar) video URL, or local audio and asks to "转写", "蒸馏", "干货笔记", or wants who-said-what notes. Official captions are an opt-in shortcut, not the default.
-version: 0.1.0
+version: 0.2.0
 metadata:
   openclaw:
     homepage: https://github.com/eatmoreduck/yaya-skills#yaya-xspace
