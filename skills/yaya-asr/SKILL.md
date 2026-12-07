@@ -1,7 +1,7 @@
 ---
 name: yaya-asr
 description: Transcribes any audio or video file into speaker-labeled text entirely on the local machine — no cloud, no login, no API key. Outputs plain text, SRT subtitles, an A/B dialogue transcript, and structured JSON. Use when the user shares a recording (meeting, interview, podcast, lecture, voice memo) and wants a transcript, subtitles, or "谁说了什么"; or says "转写", "语音转文字", "会议纪要", "录音转文字", "做字幕", "who said what". Engine is picked per platform: Apple Silicon runs MLX/GPU, other platforms run faster-whisper on CPU (slower, same outputs; verified on Linux x86_64 — Windows shares the code path but is untested).
-version: 0.1.0
+version: 0.2.0
 metadata:
   openclaw:
     homepage: https://github.com/eatmoreduck/yaya-skills#yaya-asr
